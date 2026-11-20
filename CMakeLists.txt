@@ -175,7 +175,7 @@ endif()
 
 if(SCAPIX_BRIDGE STREQUAL "python")
     set(PYBIND11_FINDPYTHON ON)
-    find_package(Pybind11 REQUIRED)
+    find_package(pybind11 REQUIRED)
     target_link_libraries(${target} PRIVATE pybind11::module)
     set_target_properties(${target} PROPERTIES PREFIX "${PYTHON_MODULE_PREFIX}" SUFFIX "${PYTHON_MODULE_EXTENSION}")
 endif()
