@@ -1,6 +1,6 @@
-cmake_minimum_required(VERSION 3.20...3.27)
+cmake_minimum_required(VERSION 3.28...4.5)
 
-project(scapix CXX)
+project(scapix LANGUAGES CXX)
 
 set(SCAPIX_BRIDGE "cpp" CACHE STRING "cpp, java, objc, python, js, cs")
 set(_SCAPIX_PATH ${CMAKE_CURRENT_SOURCE_DIR} CACHE INTERNAL "")
@@ -504,11 +504,11 @@ foreach(bridge_header ${bridge_headers})
 
     add_custom_command(
         OUTPUT ${generated_sources}
-        COMMAND ${SCAPIX_EXE} -scapix-domain=${domain} ${bridge_header_absolute} -- "${scapix_clang_config}"
-        MAIN_DEPENDENCY ${bridge_header_absolute}
-        IMPLICIT_DEPENDS CXX ${bridge_header_absolute}
-        DEPENDS ${SCAPIX_EXE}
-        WORKING_DIRECTORY ${PROJECT_ROOT}
+        COMMAND "$<TARGET_FILE:scapix::scapix>" -scapix-domain=${domain} ${bridge_header_absolute} -- "${scapix_clang_config}"
+        MAIN_DEPENDENCY "${bridge_header_absolute}"
+        IMPLICIT_DEPENDS CXX "${bridge_header_absolute}"
+        DEPENDS "$<TARGET_FILE:scapix::scapix>"
+        WORKING_DIRECTORY "${PROJECT_ROOT}"
         COMMENT "Scapix Bridge: ${bridge_header_relative}"
         COMMAND_EXPAND_LISTS
         VERBATIM
