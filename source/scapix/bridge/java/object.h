@@ -12,7 +12,7 @@
 namespace scapix::bridge::java {
 
 template <typename T>
-using object = jni::bridge::cpp::object<T>;
+using object = jni::bridge::bridge_peer<T>;
 
 } // namespace scapix::bridge::java
 
