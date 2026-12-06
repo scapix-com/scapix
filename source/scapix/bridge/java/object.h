@@ -7,12 +7,12 @@
 #ifndef SCAPIX_BRIDGE_JAVA_OBJECT_H
 #define SCAPIX_BRIDGE_JAVA_OBJECT_H
 
-#include <scapix/jni/bridge/bridge.h>
+#include <scapix/jni/cpp_object.h>
 
 namespace scapix::bridge::java {
 
 template <typename T>
-using object = jni::bridge::bridge_peer<T>;
+using object = jni::cpp_object_peer<T>;
 
 } // namespace scapix::bridge::java
 
