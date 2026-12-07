@@ -11,6 +11,7 @@
 #include <map>
 #include <memory>
 #include <set>
+#include <stdexcept>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
@@ -25,6 +26,7 @@ namespace {
 using emscripten::val;
 using scapix::bridge::js::convert_cpp;
 using scapix::bridge::js::convert_js;
+using scapix::bridge::js::error;
 
 enum class color { red, green, blue };
 
@@ -37,10 +39,33 @@ struct point
 	std::vector<int> tags;
 };
 
+struct handler
+{
+	int id = 0;
+	std::function<std::string(int)> callback;
+};
+
 template <typename Cpp>
 Cpp round_trip(const Cpp& value)
 {
-	return convert_cpp<Cpp>(convert_js<val>(value));
+	return convert_cpp<Cpp>(convert_js(value));
+}
+
+// JavaScript TypeError thrown by conversion of value to Cpp.
+
+template <typename Cpp>
+bool throws_type_error(const val& value)
+{
+	try
+	{
+		convert_cpp<Cpp>(value);
+	}
+	catch (const error& e)
+	{
+		return e.value().instanceof(val::global("TypeError"));
+	}
+
+	return false;
 }
 
 } // namespace
@@ -53,6 +78,16 @@ struct scapix::bridge::js::struct_<point>
 		scapix::bridge::js::field<"x", &point::x>,
 		scapix::bridge::js::field<"y", &point::y>,
 		scapix::bridge::js::field<"tags", &point::tags>
+	>;
+};
+
+template <>
+struct scapix::bridge::js::struct_<handler>
+{
+	using fields = std::tuple
+	<
+		scapix::bridge::js::field<"id", &handler::id>,
+		scapix::bridge::js::field<"callback", &handler::callback>
 	>;
 };
 
@@ -71,10 +106,10 @@ EMSCRIPTEN_BINDINGS(scapix_tests_convert)
 
 TEST_CASE("arithmetic types", "[js][convert]")
 {
-	CHECK(convert_js<val>(42).strictlyEquals(val(42)));
-	CHECK(convert_js<val>(true).strictlyEquals(val(true)));
-	CHECK(convert_js<val>(4000000000u).strictlyEquals(js("4000000000")));
-	CHECK(convert_js<val>(std::int64_t(-1)).strictlyEquals(js("-1n")));
+	CHECK(convert_js(42).strictlyEquals(val(42)));
+	CHECK(convert_js(true).strictlyEquals(val(true)));
+	CHECK(convert_js(4000000000u).strictlyEquals(js("4000000000")));
+	CHECK(convert_js(std::int64_t(-1)).strictlyEquals(js("-1n")));
 
 	CHECK(convert_cpp<int>(js("-7")) == -7);
 	CHECK(convert_cpp<double>(js("0.5")) == 0.5);
@@ -84,21 +119,21 @@ TEST_CASE("arithmetic types", "[js][convert]")
 
 TEST_CASE("string", "[js][convert]")
 {
-	CHECK(convert_js<val>(std::string("abc")).strictlyEquals(val("abc")));
+	CHECK(convert_js(std::string("abc")).strictlyEquals(val("abc")));
 	CHECK(convert_cpp<std::string>(js("'\\u00e9\\u4e2d'")) == "\xC3\xA9\xE4\xB8\xAD");
 	CHECK(round_trip(std::string()).empty());
 
 	SECTION("embedded null")
 	{
 		const std::string s("a\0b", 3);
-		CHECK(convert_js<val>(s)["length"].as<int>() == 3);
+		CHECK(convert_js(s)["length"].as<int>() == 3);
 		CHECK(round_trip(s) == s);
 	}
 }
 
 TEST_CASE("enum", "[js][convert]")
 {
-	auto green = convert_js<val>(color::green);
+	auto green = convert_js(color::green);
 	CHECK(green.strictlyEquals(val::module_property("Color")["green"]));
 	CHECK(convert_cpp<color>(green) == color::green);
 }
@@ -106,7 +141,7 @@ TEST_CASE("enum", "[js][convert]")
 TEST_CASE("shared_ptr to bound class", "[js][convert]")
 {
 	auto p = std::make_shared<item>();
-	auto v = convert_js<val>(p);
+	auto v = convert_js(p);
 	CHECK(v.instanceof(val::module_property("Item")));
 	CHECK(p.use_count() == 2);
 	CHECK(convert_cpp<std::shared_ptr<item>>(v) == p);
@@ -116,7 +151,7 @@ TEST_CASE("shared_ptr to bound class", "[js][convert]")
 
 	SECTION("null")
 	{
-		CHECK(convert_js<val>(std::shared_ptr<item>()).isNull());
+		CHECK(convert_js(std::shared_ptr<item>()).isNull());
 		CHECK(convert_cpp<std::shared_ptr<item>>(val::null()) == nullptr);
 	}
 }
@@ -128,10 +163,10 @@ TEMPLATE_TEST_CASE("vector of numbers", "[js][convert][vector]",
 	using limits = std::numeric_limits<TestType>;
 	const std::vector<TestType> v = {TestType(0), TestType(1), limits::lowest(), limits::max()};
 
-	val a = convert_js<val>(v);
+	val a = convert_js(v);
 	CHECK(a.isArray());
 	CHECK(a["length"].as<int>() == 4);
-	CHECK(a[1].strictlyEquals(convert_js<val>(TestType(1))));
+	CHECK(a[1].strictlyEquals(convert_js(TestType(1))));
 
 	CHECK(convert_cpp<std::vector<TestType>>(a) == v);
 	CHECK(round_trip(std::vector<TestType>()).empty());
@@ -154,7 +189,7 @@ TEST_CASE("vector of numbers from JavaScript", "[js][convert][vector]")
 TEST_CASE("vector of non-numbers", "[js][convert][vector]")
 {
 	const std::vector<bool> bools = {true, false, true};
-	CHECK(convert_js<val>(bools)[0].strictlyEquals(val(true)));
+	CHECK(convert_js(bools)[0].strictlyEquals(val(true)));
 	CHECK(round_trip(bools) == bools);
 
 	const std::vector<std::string> strings = {"a", "", "b"};
@@ -164,14 +199,32 @@ TEST_CASE("vector of non-numbers", "[js][convert][vector]")
 	CHECK(round_trip(colors) == colors);
 
 	const std::vector<std::vector<int>> nested = {{1, 2}, {}, {3}};
-	CHECK(convert_js<val>(nested)[0].isArray());
+	CHECK(convert_js(nested)[0].isArray());
 	CHECK(round_trip(nested) == nested);
+}
+
+TEST_CASE("vector from any iterable", "[js][convert][vector]")
+{
+	CHECK(convert_cpp<std::vector<int>>(js("new Set([3, 1])")) == std::vector<int>{3, 1});
+	CHECK(convert_cpp<std::vector<int>>(js("(function* () { yield 4; yield 5; })()")) == std::vector<int>{4, 5});
+	CHECK(convert_cpp<std::vector<int>>(js("new Int16Array([-1, 2])")) == std::vector<int>{-1, 2});
+	CHECK(convert_cpp<std::vector<std::string>>(js("new Map([['a', 1], ['b', 2]]).keys()")) == std::vector<std::string>{"a", "b"});
+	CHECK(convert_cpp<std::vector<std::vector<int>>>(js("[new Set([1]), [2, 3]]")) == std::vector<std::vector<int>>{{1}, {2, 3}});
+}
+
+TEST_CASE("vector from non-iterable throws TypeError", "[js][convert][vector]")
+{
+	CHECK(throws_type_error<std::vector<int>>(js("5")));
+	CHECK(throws_type_error<std::vector<int>>(js("'abc'")));
+	CHECK(throws_type_error<std::vector<std::string>>(js("({length: 1})")));
+	CHECK(throws_type_error<std::vector<std::string>>(val::null()));
+	CHECK(throws_type_error<std::vector<std::string>>(val::undefined()));
 }
 
 TEST_CASE("map", "[js][convert]")
 {
 	const std::map<std::string, int> m = {{"a", 1}, {"b", 2}};
-	auto v = convert_js<val>(m);
+	auto v = convert_js(m);
 	CHECK(v.instanceof(val::global("Map")));
 	CHECK(v["size"].as<int>() == 2);
 	CHECK(v.call<val>("get", val("b")).strictlyEquals(val(2)));
@@ -181,10 +234,21 @@ TEST_CASE("map", "[js][convert]")
 	CHECK(round_trip(std::map<int, int>()).empty());
 }
 
+TEST_CASE("map from iterable of pairs or object", "[js][convert]")
+{
+	CHECK(convert_cpp<std::map<int, std::string>>(js("[[2, 'y'], [1, 'x']]")) == std::map<int, std::string>{{1, "x"}, {2, "y"}});
+	CHECK(convert_cpp<std::map<std::string, int>>(js("({a: 1, b: 2})")) == std::map<std::string, int>{{"a", 1}, {"b", 2}});
+	CHECK(convert_cpp<std::unordered_map<std::string, std::vector<int>>>(js("({a: [1], b: []})")) == std::unordered_map<std::string, std::vector<int>>{{"a", {1}}, {"b", {}}});
+	CHECK(convert_cpp<std::map<std::string, int>>(js("({})")).empty());
+
+	CHECK(throws_type_error<std::map<std::string, int>>(js("42")));
+	CHECK(throws_type_error<std::map<std::string, int>>(val::null()));
+}
+
 TEST_CASE("unordered_map", "[js][convert]")
 {
 	const std::unordered_map<int, std::vector<std::string>> m = {{1, {"a"}}, {2, {"b", "c"}}};
-	auto v = convert_js<val>(m);
+	auto v = convert_js(m);
 	CHECK(v.instanceof(val::global("Map")));
 	CHECK(convert_cpp<std::unordered_map<int, std::vector<std::string>>>(v) == m);
 }
@@ -192,7 +256,7 @@ TEST_CASE("unordered_map", "[js][convert]")
 TEST_CASE("set", "[js][convert]")
 {
 	const std::set<int> s = {3, 1, 2};
-	auto v = convert_js<val>(s);
+	auto v = convert_js(s);
 	CHECK(v.instanceof(val::global("Set")));
 	CHECK(v["size"].as<int>() == 3);
 	CHECK(v.call<bool>("has", val(2)));
@@ -200,19 +264,22 @@ TEST_CASE("set", "[js][convert]")
 
 	CHECK(convert_cpp<std::set<std::string>>(js("new Set(['b', 'a'])")) == std::set<std::string>{"a", "b"});
 	CHECK(round_trip(std::set<int>()).empty());
+
+	CHECK(convert_cpp<std::set<int>>(js("[3, 1, 3]")) == std::set<int>{1, 3});
+	CHECK(throws_type_error<std::set<int>>(js("({})")));
 }
 
 TEST_CASE("unordered_set", "[js][convert]")
 {
 	const std::unordered_set<std::string> s = {"x", "y"};
-	auto v = convert_js<val>(s);
+	auto v = convert_js(s);
 	CHECK(v.instanceof(val::global("Set")));
 	CHECK(convert_cpp<std::unordered_set<std::string>>(v) == s);
 }
 
 TEST_CASE("struct", "[js][convert]")
 {
-	auto v = convert_js<val>(point{1.5, -2, {7, 8}});
+	auto v = convert_js(point{1.5, -2, {7, 8}});
 	CHECK(v["x"].strictlyEquals(val(1.5)));
 	CHECK(v["y"].strictlyEquals(val(-2)));
 	CHECK(convert_cpp<std::vector<int>>(v["tags"]) == std::vector<int>{7, 8});
@@ -221,6 +288,24 @@ TEST_CASE("struct", "[js][convert]")
 	CHECK(p.x == 3);
 	CHECK(p.y == 4);
 	CHECK(p.tags == std::vector<int>{5});
+
+	CHECK(throws_type_error<point>(val::null()));
+	CHECK(throws_type_error<point>(js("({x: 1, y: 2, tags: 3})")));
+}
+
+TEST_CASE("struct with std::function field", "[js][convert]")
+{
+	auto v = convert_js(handler{7, [](int n) { return "n=" + std::to_string(n); }});
+	CHECK(v["id"].strictlyEquals(val(7)));
+	CHECK(v["callback"].typeOf().as<std::string>() == "function");
+	CHECK(v["callback"](val(3)).as<std::string>() == "n=3");
+
+	auto h = convert_cpp<handler>(js("({id: 1, callback: (n) => 'js ' + n})"));
+	CHECK(h.id == 1);
+	CHECK(h.callback(2) == "js 2");
+
+	CHECK(!convert_cpp<handler>(js("({id: 1, callback: null})")).callback);
+	CHECK(convert_js(handler{})["callback"].isNull());
 }
 
 TEST_CASE("std::function from JavaScript function", "[js][convert]")
@@ -236,4 +321,104 @@ TEST_CASE("std::function from JavaScript function", "[js][convert]")
 	push(5);
 	push(6);
 	CHECK(convert_cpp<std::vector<int>>(log) == std::vector<int>{5, 6});
+
+	SECTION("null and undefined: empty std::function")
+	{
+		CHECK(!convert_cpp<std::function<void()>>(val::null()));
+		CHECK(!convert_cpp<std::function<void()>>(val::undefined()));
+		CHECK(throws_type_error<std::function<void()>>(js("42")));
+	}
+
+	SECTION("converted back: original JavaScript function")
+	{
+		auto f = js("(x) => x + 1");
+		CHECK(convert_js(convert_cpp<std::function<int(int)>>(f)).strictlyEquals(f));
+	}
+}
+
+TEST_CASE("JavaScript exception in std::function from JavaScript function", "[js][convert][exception]")
+{
+	auto f = convert_cpp<std::function<void()>>(js("() => { throw new RangeError('bad'); }"));
+
+	try
+	{
+		f();
+		FAIL("no exception");
+	}
+	catch (const error& e)
+	{
+		CHECK(e.value().instanceof(val::global("RangeError")));
+		CHECK(e.value()["message"].as<std::string>() == "bad");
+		CHECK(std::string(e.what()) == "RangeError: bad");
+	}
+
+	SECTION("any thrown value")
+	{
+		auto g = convert_cpp<std::function<int()>>(js("() => { throw 'oops'; }"));
+
+		try
+		{
+			g();
+			FAIL("no exception");
+		}
+		catch (const error& e)
+		{
+			CHECK(e.value().strictlyEquals(val("oops")));
+			CHECK(std::string(e.what()) == "oops");
+		}
+	}
+
+	SECTION("result conversion error")
+	{
+		auto g = convert_cpp<std::function<std::vector<int>()>>(js("() => 5"));
+		CHECK_THROWS_AS(g(), error);
+	}
+}
+
+TEST_CASE("std::function to JavaScript function", "[js][convert]")
+{
+	auto add = convert_js(std::function<int(int, int)>([](int a, int b) { return a + b; }));
+	CHECK(add.typeOf().as<std::string>() == "function");
+	CHECK(add(val(2), val(3)).strictlyEquals(val(5)));
+
+	auto words = convert_js(std::function<std::vector<std::string>(std::map<std::string, int>)>([](const std::map<std::string, int>& m)
+	{
+		std::vector<std::string> v;
+
+		for (const auto& [key, n] : m)
+			v.insert(v.end(), n, key);
+
+		return v;
+	}));
+	CHECK(convert_cpp<std::vector<std::string>>(words(js("({a: 2, b: 1})"))) == std::vector<std::string>{"a", "a", "b"});
+
+	int called = 0;
+	auto increment = convert_js(std::function<void()>([&] { ++called; }));
+	CHECK(increment().isUndefined());
+	increment();
+	CHECK(called == 2);
+
+	CHECK(convert_js(std::function<void()>()).isNull());
+
+	SECTION("C++ exception: JavaScript Error")
+	{
+		auto fail = convert_js(std::function<void(std::string)>([](std::string message) { throw std::invalid_argument(message); }));
+		auto e = js_thrown(fail, val("bad argument"));
+		CHECK(e.instanceof(val::global("Error")));
+		CHECK(e["message"].as<std::string>() == "bad argument");
+	}
+
+	SECTION("argument conversion error: JavaScript TypeError")
+	{
+		auto sum = convert_js(std::function<int(std::vector<int>)>([](const std::vector<int>& v) { return int(v.size()); }));
+		CHECK(js_thrown(sum, val(5)).instanceof(val::global("TypeError")));
+		CHECK(js_thrown(sum).instanceof(val::global("TypeError")));
+	}
+
+	SECTION("JavaScript exception thrown through C++: original value")
+	{
+		auto call = convert_js(std::function<void(std::function<void()>)>([](std::function<void()> f) { f(); }));
+		auto thrown = js("new SyntaxError('from JavaScript')");
+		CHECK(js_thrown(call, js("(e) => () => { throw e; }")(thrown)).strictlyEquals(thrown));
+	}
 }

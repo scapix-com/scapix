@@ -7,16 +7,27 @@
 #ifndef SCAPIX_BRIDGE_JS_BIND_H
 #define SCAPIX_BRIDGE_JS_BIND_H
 
+#include <memory>
+#include <tuple>
+#include <utility>
 #include <emscripten/bind.h>
 #include <scapix/core/remove_function_qualifiers.h>
 #include <scapix/bridge/js/convert.h>
 
 namespace scapix::bridge::js {
 
+// Bound constructors and functions take and return C++ types (see convert.h).
+// C++ exception is thrown to JavaScript as Error with what() message (scapix::bridge::js::error as original value),
+// conversion error as TypeError.
+
 template <typename Class, typename... Args>
-std::shared_ptr<Class> constructor(param_t<Args>... args)
+detail::value_result constructor(detail::param_t<Args>... params)
 {
-	return std::make_shared<Class>(convert_cpp<Args>(std::forward<param_t<Args>>(args))...);
+	return detail::return_js<detail::value_result>([&]
+	{
+		std::tuple<detail::arg_t<Args>...> args{detail::from_param<Args>(params)...};
+		return std::apply([](auto&... a) { return std::make_shared<Class>(static_cast<Args&&>(a)...); }, args);
+	});
 }
 
 template <typename Signature, Signature Function>
@@ -28,24 +39,26 @@ struct function_impl
 	template <typename R, typename... Args, typename Class>
 	struct select<R(Class::*)(Args...)>
 	{
-		static param_t<R> func(Class& obj, param_t<Args>... args)
+		static detail::result_t<R> func(Class& obj, detail::param_t<Args>... params)
 		{
-			if constexpr (std::is_void_v<R>)
-				return (obj.*Function)(convert_cpp<Args>(std::forward<param_t<Args>>(args))...);
-			else
-				return convert_js<param_t<R>>((obj.*Function)(convert_cpp<Args>(std::forward<param_t<Args>>(args))...));
+			return detail::return_js<detail::result_t<R>>([&]() -> R
+			{
+				std::tuple<detail::arg_t<Args>...> args{detail::from_param<Args>(params)...};
+				return std::apply([&](auto&... a) -> R { return (obj.*Function)(static_cast<Args&&>(a)...); }, args);
+			});
 		}
 	};
 
 	template <typename R, typename... Args>
 	struct select<R(Args...)>
 	{
-		static param_t<R> func(param_t<Args>... args)
+		static detail::result_t<R> func(detail::param_t<Args>... params)
 		{
-			if constexpr (std::is_void_v<R>)
-				return Function(convert_cpp<Args>(std::forward<param_t<Args>>(args))...);
-			else
-				return convert_js<param_t<R>>(Function(convert_cpp<Args>(std::forward<param_t<Args>>(args))...));
+			return detail::return_js<detail::result_t<R>>([&]() -> R
+			{
+				std::tuple<detail::arg_t<Args>...> args{detail::from_param<Args>(params)...};
+				return std::apply([](auto&... a) -> R { return Function(static_cast<Args&&>(a)...); }, args);
+			});
 		}
 	};
 };
@@ -53,24 +66,34 @@ struct function_impl
 template <typename Signature, Signature Function>
 constexpr auto function = &function_impl<Signature, Function>::template select<>::func;
 
+// Base of C++ class implemented in JavaScript (emscripten::class_::allow_subclass).
+
 template <typename T>
 class wrapper : public emscripten::wrapper<T>
 {
 public:
 
-	using emscripten::wrapper<T>::wrapper;
+	template <typename... Args>
+	explicit wrapper(emscripten::val&& self, Args&&... args) :
+		emscripten::wrapper<T>(emscripten::val(self), std::forward<Args>(args)...),
+		object(std::move(self))
+	{
+	}
 
 protected:
 
-	template<typename R, typename... Args>
+	// Calls JavaScript method, converts arguments and result.
+	// JavaScript exception is thrown as scapix::bridge::js::error.
+
+	template <typename R, typename... Args>
 	R call(const char* name, Args&&... args) const
 	{
-		if constexpr (std::is_void_v<R>)
-			return emscripten::wrapper<T>::template call<param_t<R>>(name, convert_js<param_t<Args>>(std::forward<Args>(args))...);
-		else
-			return convert_cpp<R>(emscripten::wrapper<T>::template call<param_t<R>>(name, convert_js<param_t<Args>>(std::forward<Args>(args))...));
+		return call_js<R>(object, name, std::forward<Args>(args)...);
 	}
 
+private:
+
+	emscripten::val object;
 };
 
 } // namespace scapix::bridge::js

@@ -7,8 +7,11 @@
 #ifndef SCAPIX_BRIDGE_JS_CONVERT_H
 #define SCAPIX_BRIDGE_JS_CONVERT_H
 
-#include <stdexcept>
+#include <cstddef>
+#include <limits>
+#include <tuple>
 #include <type_traits>
+#include <utility>
 #include <memory>
 #include <string>
 #include <vector>
@@ -18,95 +21,184 @@
 #include <unordered_set>
 #include <functional>
 #include <emscripten/val.h>
-#include <scapix/core/type_traits.h>
-#include <scapix/core/fixed_string.h>
+#include <emscripten/wire.h>
 #include <scapix/core/meta/for_each.h>
 #include <scapix/bridge/js/struct.h>
+#include <scapix/bridge/js/error.h>
+#include <scapix/bridge/js/runtime.h>
 
 namespace scapix::bridge::js {
 
-template <typename T>
-struct param
-{
-	using type = emscripten::val;
-};
-
-template<>
-struct param<void>
-{
-	using type = void;
-};
+// Types converted by Scapix specialize convert<T>:
+//
+//   static emscripten::val js(const T&);
+//   static T cpp(const emscripten::val&);
+//
+// Embind passes them as emscripten::val (see BindingType below), so they can be used in emscripten::val calls.
+// Other types are converted by embind: arithmetic, enums, std::string, bound classes and smart pointers.
+//
+// cpp() throws scapix::bridge::js::error (JavaScript TypeError) if value can't be converted.
 
 template <typename T>
-using param_t = typename param<T>::type;
-
-// Default: types emscripten::val converts itself (arithmetic, enums, std::string,
-// embind registered classes and smart pointers). Embind binds any type at compile time,
-// unregistered types fail at runtime.
-
-template <typename Js, typename Cpp, typename = void>
 struct convert
 {
-	static Cpp cpp(const emscripten::val& val)
-	{
-		return val.as<Cpp>();
-	}
-
-	static emscripten::val js(const Cpp& value)
-	{
-		return emscripten::val(value);
-	}
 };
 
-template <typename Js, typename Cpp>
-decltype(auto) convert_js(Cpp&& cpp)
+template <typename T>
+concept converted = requires { &convert<T>::js; &convert<T>::cpp; };
+
+template <typename T>
+emscripten::val convert_js(const T& value)
 {
-	return convert<std::remove_cvref_t<Js>, std::remove_cvref_t<Cpp>>::js(std::forward<Cpp>(cpp));
+	if constexpr (converted<T>)
+		return convert<T>::js(value);
+	else
+		return emscripten::val(value);
 }
 
-template <typename Cpp, typename Js>
-decltype(auto) convert_cpp(Js&& js)
+template <typename T>
+T convert_cpp(const emscripten::val& value)
 {
-	return convert<std::remove_cvref_t<Js>, std::remove_cvref_t<Cpp>>::cpp(std::forward<Js>(js));
+	if constexpr (converted<T>)
+		return convert<T>::cpp(value);
+	else
+		return value.template as<T>();
 }
 
-// Numeric types copied through a JS typed array. Excludes bool (std::vector<bool> isn't contiguous)
-// and 64-bit integers (BigInt64Array.set() rejects plain numbers, element-wise conversion accepts them).
+// Calls JavaScript function (method == nullptr) or method of target object.
+// Throws JavaScript exception as scapix::bridge::js::error.
+
+template <typename R, typename... Args>
+R call_js(const emscripten::val& target, const char* method, Args&&... args)
+{
+	emscripten::val packed_args;
+
+	if constexpr (sizeof...(Args) == 0)
+		packed_args = emscripten::val::array();
+	else
+		packed_args = emscripten::val::global("Array").call<emscripten::val>("of", std::forward<Args>(args)...);
+
+	auto result = detail::call(target, method, packed_args);
+
+	if constexpr (!std::is_void_v<R>)
+		return convert_cpp<std::remove_cvref_t<R>>(result);
+}
+
+namespace detail {
+
+// C++ called from JavaScript (bind.h, std::function) returns result or exception to JavaScript (see runtime.h).
+
+template <typename T>
+concept number = std::is_arithmetic_v<T> && !std::is_same_v<T, bool> && (std::is_floating_point_v<T> || sizeof(T) <= 4);
+
+template <typename R, typename T = std::remove_cvref_t<R>>
+struct result_type
+{
+	using type = value_result;
+};
+
+template <typename R, typename T>
+	requires std::is_void_v<T>
+struct result_type<R, T>
+{
+	using type = void_result;
+};
+
+template <typename R, number T>
+struct result_type<R, T>
+{
+	using type = number_result;
+};
+
+template <typename R, typename T>
+	requires std::is_same_v<T, bool> || std::is_enum_v<T> || std::is_same_v<T, std::string>
+struct result_type<R, T>
+{
+	using type = embind_result<T>;
+};
+
+template <typename R>
+using result_t = typename result_type<R>::type;
+
+// Calls func(), returns its result or exception.
+
+template <typename Result, typename Func>
+Result return_js(Func&& func)
+{
+	using R = std::invoke_result_t<Func>;
+
+	try
+	{
+		if constexpr (std::is_same_v<Result, value_result>)
+		{
+			if constexpr (std::is_void_v<R>)
+			{
+				std::forward<Func>(func)();
+				return {emscripten::val::undefined().release_ownership()};
+			}
+			else if constexpr (std::is_same_v<std::remove_cvref_t<R>, bool>)
+			{
+				return {emscripten::EM_VAL(std::forward<Func>(func)() ? emscripten::internal::_EMVAL_TRUE : emscripten::internal::_EMVAL_FALSE)};
+			}
+			else
+			{
+				return {convert_js(std::forward<Func>(func)()).release_ownership()};
+			}
+		}
+		else if constexpr (std::is_same_v<Result, void_result>)
+		{
+			std::forward<Func>(func)();
+			return Result::success();
+		}
+		else if constexpr (std::is_same_v<Result, number_result>)
+		{
+			return {static_cast<double>(std::forward<Func>(func)())};
+		}
+		else
+		{
+			return Result::success(std::forward<Func>(func)());
+		}
+	}
+	catch (...)
+	{
+		set_exception();
+		return Result::failure();
+	}
+}
+
+// Parameter of C++ function called from JavaScript: types converted by Scapix are passed as emscripten::val
+// and converted by from_param() (conversion error is returned to JavaScript as exception), other types are converted by embind.
+
+template <typename T>
+using param_t = std::conditional_t<converted<std::remove_cvref_t<T>>, emscripten::val, T>;
+
+template <typename T>
+using arg_t = std::conditional_t<converted<std::remove_cvref_t<T>>, std::remove_cvref_t<T>, T&&>;
+
+template <typename T>
+arg_t<T> from_param(param_t<T>& param)
+{
+	if constexpr (converted<std::remove_cvref_t<T>>)
+		return convert_cpp<std::remove_cvref_t<T>>(param);
+	else
+		return static_cast<T&&>(param);
+}
+
+} // namespace detail
+
+// Numeric types copied with a single TypedArray.prototype.set() call. Excludes bool (std::vector<bool> isn't contiguous)
+// and 64-bit integers (BigInt64Array.set() rejects numbers, element-wise conversion accepts them).
 
 template <typename T>
 constexpr bool is_typed_array_element_v =
 	(std::is_integral_v<T> && !std::is_same_v<T, bool> && sizeof(T) <= 4) ||
 	std::is_same_v<T, float> || std::is_same_v<T, double>;
 
+// std::vector <-> Array, from any iterable
+
 template <typename T, typename A>
-struct convert<emscripten::val, std::vector<T, A>>
+struct convert<std::vector<T, A>>
 {
-	static std::vector<T, A> cpp(const emscripten::val& val)
-	{
-		auto length = val["length"].as<unsigned>();
-
-		if constexpr (is_typed_array_element_v<T>)
-		{
-			// single TypedArray.prototype.set() call, memcpy if val is a typed array of the same type
-
-			std::vector<T, A> v(length);
-			emscripten::val(emscripten::typed_memory_view(v.size(), v.data())).call<void>("set", val);
-			return v;
-		}
-		else
-		{
-			std::vector<T, A> v;
-			v.reserve(length);
-
-			for (unsigned i = 0; i < length; ++i)
-			{
-				v.push_back(convert_cpp<T>(val[i]));
-			}
-
-			return v;
-		}
-	}
-
 	static emscripten::val js(const std::vector<T, A>& v)
 	{
 		if constexpr (is_typed_array_element_v<T>)
@@ -119,202 +211,217 @@ struct convert<emscripten::val, std::vector<T, A>>
 		{
 			auto a = emscripten::val::array();
 
-			// explicit const T& for std::vector<bool>,
-			// alternatively could call convert_js<emscripten::val, const T&>()
+			// explicit const T& for std::vector<bool>
 
 			for (const T& i : v)
-			{
-				a.call<void>("push", convert_js<emscripten::val>(i));
-			}
+				a.call<void>("push", i);
 
 			return a;
 		}
 	}
-};
 
-template <typename K, typename V, typename C, typename A>
-struct convert<emscripten::val, std::map<K, V, C, A>>
-{
-	static std::map<K, V, C, A> cpp(const emscripten::val& val)
+	static std::vector<T, A> cpp(const emscripten::val& value)
 	{
-		std::map<K, V, C, A> m;
+		if (detail::kind_of(value) != detail::kind::iterable)
+			throw_type_error("expected iterable (Array, TypedArray, Set, etc.)");
 
-		auto entries = val.call<emscripten::val>("entries");
-
-		auto size = val["size"].as<unsigned>();
-
-		for(unsigned n = 0; n < size; ++n)
+		if constexpr (is_typed_array_element_v<T>)
 		{
-			auto i = entries.call<emscripten::val>("next");
+			// Array or TypedArray: single TypedArray.prototype.set() call, memcpy for TypedArray of the same type
 
-//			if (i["done"].as<bool>())
-//				break;
-
-			auto entry = i["value"];
-
-			m.emplace
-			(
-				convert_cpp<K>(entry[0]),
-				convert_cpp<V>(entry[1])
-			);
+			if (auto length = value["length"]; length.isNumber())
+			{
+				std::vector<T, A> v(length.template as<std::size_t>());
+				emscripten::val(emscripten::typed_memory_view(v.size(), v.data())).call<void>("set", value);
+				return v;
+			}
 		}
 
-		return m;
-	}
+		std::vector<T, A> v;
 
-	static emscripten::val js(const std::map<K, V, C, A>& m)
+		for (emscripten::val&& i : value)
+			v.push_back(convert_cpp<T>(i));
+
+		return v;
+	}
+};
+
+// std::map, std::unordered_map <-> Map, from Map, iterable of [key, value] pairs, or object (string keys)
+
+template <typename Map>
+struct convert_map
+{
+	using key_type = typename Map::key_type;
+	using mapped_type = typename Map::mapped_type;
+
+	static emscripten::val js(const Map& m)
 	{
 		auto jm = emscripten::val::global("Map").new_();
 
-		for (const auto& i : m)
-			jm.call<void>("set", convert_js<emscripten::val>(i.first), convert_js<emscripten::val>(i.second));
+		for (const auto& [key, value] : m)
+			jm.call<void>("set", key, value);
 
 		return jm;
+	}
+
+	static Map cpp(const emscripten::val& value)
+	{
+		switch (detail::kind_of(value))
+		{
+		case detail::kind::iterable:
+			return from_entries(value);
+		case detail::kind::object:
+			return from_entries(emscripten::val::global("Object").call<emscripten::val>("entries", value));
+		default:
+			throw_type_error("expected Map, iterable of [key, value] pairs, or object");
+		}
+	}
+
+private:
+
+	static Map from_entries(const emscripten::val& entries)
+	{
+		Map m;
+
+		for (emscripten::val&& entry : entries)
+			m.emplace(convert_cpp<key_type>(entry[0]), convert_cpp<mapped_type>(entry[1]));
+
+		return m;
+	}
+};
+
+template <typename K, typename V, typename C, typename A>
+struct convert<std::map<K, V, C, A>> : convert_map<std::map<K, V, C, A>>
+{
+};
+
+template <typename K, typename V, typename H, typename E, typename A>
+struct convert<std::unordered_map<K, V, H, E, A>> : convert_map<std::unordered_map<K, V, H, E, A>>
+{
+};
+
+// std::set, std::unordered_set <-> Set, from any iterable
+
+template <typename Set>
+struct convert_set
+{
+	using key_type = typename Set::key_type;
+
+	static emscripten::val js(const Set& s)
+	{
+		auto js = emscripten::val::global("Set").new_();
+
+		for (const auto& key : s)
+			js.call<void>("add", key);
+
+		return js;
+	}
+
+	static Set cpp(const emscripten::val& value)
+	{
+		if (detail::kind_of(value) != detail::kind::iterable)
+			throw_type_error("expected iterable (Set, Array, etc.)");
+
+		Set s;
+
+		for (emscripten::val&& key : value)
+			s.emplace(convert_cpp<key_type>(key));
+
+		return s;
 	}
 };
 
 template <typename K, typename C, typename A>
-struct convert<emscripten::val, std::set<K, C, A>>
+struct convert<std::set<K, C, A>> : convert_set<std::set<K, C, A>>
 {
-	static std::set<K, C, A> cpp(const emscripten::val& val)
+};
+
+template <typename K, typename H, typename E, typename A>
+struct convert<std::unordered_set<K, H, E, A>> : convert_set<std::unordered_set<K, H, E, A>>
+{
+};
+
+// std::function <-> function, empty std::function <-> null (or undefined)
+
+template <typename Signature>
+struct js_function;
+
+// std::function target: JavaScript function
+
+template <typename R, typename... Args>
+struct js_function<R(Args...)>
+{
+	R operator()(Args... args) const
 	{
-		std::set<K, C, A> s;
+		return call_js<R>(function, nullptr, std::forward<Args>(args)...);
+	}
 
-		auto values = val.call<emscripten::val>("values");
+	emscripten::val function;
+};
 
-		auto size = val["size"].as<unsigned>();
+template <typename R, typename... Args>
+struct convert<std::function<R(Args...)>>
+{
+	using function_type = std::function<R(Args...)>;
 
-		for (unsigned n = 0; n < size; ++n)
+	static emscripten::val js(const function_type& func)
+	{
+		if (!func)
+			return emscripten::val::null();
+
+		// JavaScript function converted to std::function: original JavaScript function
+
+		if (auto target = func.template target<js_function<R(Args...)>>())
+			return target->function;
+
+		// JavaScript function owns a copy of std::function, destroyed after the function is garbage collected
+
+		return detail::make_function(&invoke, &destroy, new function_type(func));
+	}
+
+	static function_type cpp(const emscripten::val& value)
+	{
+		switch (detail::kind_of(value))
 		{
-			s.emplace
-			(
-				convert_cpp<K>(values.call<emscripten::val>("next")["value"])
-			);
+		case detail::kind::nullish:
+			return {};
+		case detail::kind::function:
+			return js_function<R(Args...)>{value};
+		default:
+			throw_type_error("expected function");
 		}
-
-		return s;
 	}
 
-	static emscripten::val js(const std::set<K, C, A>& s)
+private:
+
+	static emscripten::EM_VAL invoke(void* data, emscripten::EM_VAL args)
 	{
-		auto js = emscripten::val::global("Set").new_();
+		const auto& func = *static_cast<const function_type*>(data);
+		const auto js_args = emscripten::val::take_ownership(args);
 
-		for (const auto& i : s)
-			js.call<void>("add", convert_js<emscripten::val>(i));
+		return detail::return_js<detail::value_result>([&]() -> R
+		{
+			return [&]<std::size_t... I>(std::index_sequence<I...>) -> R
+			{
+				std::tuple<std::remove_cvref_t<Args>...> cpp_args{convert_cpp<std::remove_cvref_t<Args>>(js_args[I])...};
+				return func(static_cast<Args&&>(std::get<I>(cpp_args))...);
+			}
+			(std::index_sequence_for<Args...>{});
+		})
+		.handle;
+	}
 
-		return js;
+	static void destroy(void* data)
+	{
+		delete static_cast<function_type*>(data);
 	}
 };
 
-template <typename K, typename T, typename H, typename KE, typename A>
-struct convert<emscripten::val, std::unordered_map<K, T, H, KE, A>>
-{
-	static std::unordered_map<K, T, H, KE, A> cpp(const emscripten::val& val)
-	{
-		std::unordered_map<K, T, H, KE, A> m;
-
-		auto entries = val.call<emscripten::val>("entries");
-
-		auto size = val["size"].as<unsigned>();
-
-		for(unsigned n = 0; n < size; ++n)
-		{
-			auto i = entries.call<emscripten::val>("next");
-
-//			if (i["done"].as<bool>())
-//				break;
-
-			auto entry = i["value"];
-
-			m.emplace
-			(
-				convert_cpp<K>(entry[0]),
-				convert_cpp<T>(entry[1])
-			);
-		}
-
-		return m;
-	}
-
-	static emscripten::val js(const std::unordered_map<K, T, H, KE, A>& m)
-	{
-		auto jm = emscripten::val::global("Map").new_();
-
-		for (const auto& i : m)
-			jm.call<void>("set", convert_js<emscripten::val>(i.first), convert_js<emscripten::val>(i.second));
-
-		return jm;
-	}
-};
-
-template <typename K, typename H, typename KE, typename A>
-struct convert<emscripten::val, std::unordered_set<K, H, KE, A>>
-{
-	static std::unordered_set<K, H, KE, A> cpp(const emscripten::val& val)
-	{
-		std::unordered_set<K, H, KE, A> s;
-
-		auto values = val.call<emscripten::val>("values");
-
-		auto size = val["size"].as<unsigned>();
-
-		for (unsigned n = 0; n < size; ++n)
-		{
-			s.emplace
-			(
-				convert_cpp<K>(values.call<emscripten::val>("next")["value"])
-			);
-		}
-
-		return s;
-	}
-
-	static emscripten::val js(const std::unordered_set<K, H, KE, A>& s)
-	{
-		auto js = emscripten::val::global("Set").new_();
-
-		for (const auto& i : s)
-			js.call<void>("add", convert_js<emscripten::val>(i));
-
-		return js;
-	}
-};
-
-template <typename R, typename ...Args>
-struct convert<emscripten::val, std::function<R(Args...)>>
-{
-	static std::function<R(Args...)> cpp(const emscripten::val& val)
-	{
-		return std::function<R(Args...)>([val](Args... args)
-		{
-			if constexpr (std::is_void_v<R>)
-				val(convert_js<emscripten::val>(std::forward<Args>(args))...);
-			else
-				return convert_cpp<R>(val(convert_js<emscripten::val>(std::forward<Args>(args))...));
-		});
-	}
-
-	static emscripten::val js(const std::function<R(Args...)>& func)
-	{
-//		static_assert(false, "unsupported: convert std::function<> to JavaScript callback");
-		throw std::logic_error("unsupported: convert std::function<> to JavaScript callback");
-
-#if 0
-		// "BindingError", message: "_emval_take_value has unknown type NSt3__28functionIFvvEEE"
-
-		return emscripten::val(std::function<param_t<R>(param_t<Args>...)>([func](param_t<Args>... args)
-		{
-			if constexpr (std::is_void_v<R>)
-				func(convert_cpp<Args>(std::forward<param_t<Args>>(args))...);
-			else
-				return convert_js<emscripten::val>(func(convert_cpp<Args>(std::forward<param_t<Args>>(args))...));
-		}));
-#endif
-	}
-};
+// struct <-> object
 
 template <typename Struct>
-struct convert<emscripten::val, Struct, std::enable_if_t<is_struct_v<Struct>>>
+	requires is_struct_v<Struct>
+struct convert<Struct>
 {
 	using fields = typename struct_<Struct>::fields;
 
@@ -324,7 +431,7 @@ struct convert<emscripten::val, Struct, std::enable_if_t<is_struct_v<Struct>>>
 
 		meta::for_each<fields>([&]<typename Field>()
 		{
-			obj.set((const char*)Field::name, convert_js<emscripten::val>(value.*Field::ptr));
+			obj.set((const char*)Field::name, value.*Field::ptr);
 		});
 
 		return obj;
@@ -332,18 +439,52 @@ struct convert<emscripten::val, Struct, std::enable_if_t<is_struct_v<Struct>>>
 
 	static Struct cpp(const emscripten::val& value)
 	{
+		if (value.isNull() || value.isUndefined())
+			throw_type_error("expected object");
+
 		Struct obj;
 
 		meta::for_each<fields>([&]<typename Field>()
 		{
-			obj.*Field::ptr = convert_cpp<decltype(obj.*Field::ptr)>(value[(const char*)Field::name]);
+			obj.*Field::ptr = convert_cpp<std::remove_cvref_t<decltype(obj.*Field::ptr)>>(value[(const char*)Field::name]);
 		});
 
 		return obj;
 	}
-
 };
 
 } // namespace scapix::bridge::js
+
+// Embind passes types converted by Scapix as emscripten::val.
+// Custom marshalling, see emscripten/test/embind/test_custom_marshal.cpp
+
+namespace emscripten::internal {
+
+template <scapix::bridge::js::converted T>
+struct TypeID<T>
+{
+	static constexpr TYPEID get()
+	{
+		return TypeID<val>::get();
+	}
+};
+
+template <scapix::bridge::js::converted T>
+struct BindingType<T>
+{
+	using WireType = EM_VAL;
+
+	static WireType toWireType(const T& value, rvp::default_tag)
+	{
+		return scapix::bridge::js::convert<T>::js(value).release_ownership();
+	}
+
+	static T fromWireType(WireType wire)
+	{
+		return scapix::bridge::js::convert<T>::cpp(val::take_ownership(wire));
+	}
+};
+
+} // namespace emscripten::internal
 
 #endif // SCAPIX_BRIDGE_JS_CONVERT_H
