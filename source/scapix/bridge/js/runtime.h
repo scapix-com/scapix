@@ -10,6 +10,7 @@
 #include <limits>
 #include <string>
 #include <type_traits>
+#include <utility>
 #include <emscripten/val.h>
 #include <emscripten/wire.h>
 
@@ -106,7 +107,8 @@ struct embind_result
 
 	wire_type wire;
 
-	static embind_result success(const T& value)
+	template <typename V>
+	static embind_result success(V&& value)
 	{
 		[[maybe_unused]] bool r = registered;
 
@@ -115,7 +117,7 @@ struct embind_result
 		else if constexpr (kind == result_kind::embind_number)
 			return {static_cast<double>(static_cast<std::underlying_type_t<T>>(value))};
 		else
-			return {emscripten::internal::BindingType<T>::toWireType(value, emscripten::internal::rvp::default_tag{})};
+			return {emscripten::internal::BindingType<T>::toWireType(std::forward<V>(value), emscripten::internal::rvp::default_tag{})};
 	}
 
 	static embind_result failure() noexcept

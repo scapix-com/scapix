@@ -7,6 +7,7 @@
 #ifndef SCAPIX_BRIDGE_JS_CONVERT_H
 #define SCAPIX_BRIDGE_JS_CONVERT_H
 
+#include <concepts>
 #include <cstddef>
 #include <limits>
 #include <tuple>
@@ -31,7 +32,7 @@ namespace scapix::bridge::js {
 
 // Types converted by Scapix specialize convert<T>:
 //
-//   static emscripten::val js(const T&);
+//   static emscripten::val js(const T&);   // optionally also T&& (or forwarding reference): moves from rvalue
 //   static T cpp(const emscripten::val&);
 //
 // Embind passes them as emscripten::val (see BindingType below), so they can be used in emscripten::val calls.
@@ -45,16 +46,41 @@ struct convert
 };
 
 template <typename T>
-concept converted = requires { &convert<T>::js; &convert<T>::cpp; };
+concept converted = requires(const T& value, const emscripten::val& js)
+{
+	{ convert<T>::js(value) } -> std::same_as<emscripten::val>;
+	{ convert<T>::cpp(js) } -> std::same_as<T>;
+};
 
 template <typename T>
-emscripten::val convert_js(const T& value)
+emscripten::val convert_js(T&& value)
 {
-	if constexpr (converted<T>)
-		return convert<T>::js(value);
+	using type = std::remove_cvref_t<T>;
+
+	if constexpr (converted<type>)
+		return convert<type>::js(std::forward<T>(value));
+	else if constexpr (std::is_same_v<type, emscripten::val>)
+		return std::forward<T>(value);
 	else
-		return emscripten::val(value);
+		return emscripten::val(std::forward<T>(value));
 }
+
+namespace detail {
+
+// Argument of emscripten::val call (method, set, etc.): types converted by Scapix are converted here,
+// emscripten::val::call() passes arguments to embind as lvalues (rvalue would be copied).
+// Other types are passed to embind.
+
+template <typename T>
+decltype(auto) js_arg(T&& value)
+{
+	if constexpr (converted<std::remove_cvref_t<T>>)
+		return convert_js(std::forward<T>(value));
+	else
+		return std::forward<T>(value);
+}
+
+} // namespace detail
 
 template <typename T>
 T convert_cpp(const emscripten::val& value)
@@ -76,7 +102,7 @@ R call_js(const emscripten::val& target, const char* method, Args&&... args)
 	if constexpr (sizeof...(Args) == 0)
 		packed_args = emscripten::val::array();
 	else
-		packed_args = emscripten::val::global("Array").call<emscripten::val>("of", std::forward<Args>(args)...);
+		packed_args = emscripten::val::global("Array").call<emscripten::val>("of", detail::js_arg(std::forward<Args>(args))...);
 
 	auto result = detail::call(target, method, packed_args);
 
@@ -186,6 +212,26 @@ arg_t<T> from_param(param_t<T>& param)
 
 } // namespace detail
 
+namespace detail {
+
+// Matches T, const T&, T&&, etc: convert<T>::js(V&&) moves elements of rvalue container.
+
+template <typename V, typename T>
+concept same_as_cvref = std::same_as<std::remove_cvref_t<V>, T>;
+
+// Element (or member) of Owner, moved if Owner is non-const rvalue.
+
+template <typename Owner, typename T>
+constexpr decltype(auto) forward_like(T& element) noexcept
+{
+	if constexpr (std::is_lvalue_reference_v<Owner> || std::is_const_v<std::remove_reference_t<Owner>>)
+		return static_cast<const T&>(element);
+	else
+		return std::move(element);
+}
+
+} // namespace detail
+
 // Numeric types copied with a single TypedArray.prototype.set() call. Excludes bool (std::vector<bool> isn't contiguous)
 // and 64-bit integers (BigInt64Array.set() rejects numbers, element-wise conversion accepts them).
 
@@ -199,7 +245,8 @@ constexpr bool is_typed_array_element_v =
 template <typename T, typename A>
 struct convert<std::vector<T, A>>
 {
-	static emscripten::val js(const std::vector<T, A>& v)
+	template <detail::same_as_cvref<std::vector<T, A>> V>
+	static emscripten::val js(V&& v)
 	{
 		if constexpr (is_typed_array_element_v<T>)
 		{
@@ -207,14 +254,21 @@ struct convert<std::vector<T, A>>
 
 			return emscripten::val::array(v.begin(), v.end());
 		}
+		else if constexpr (std::is_same_v<T, bool>)
+		{
+			auto a = emscripten::val::array();
+
+			for (bool i : v)
+				a.call<void>("push", i);
+
+			return a;
+		}
 		else
 		{
 			auto a = emscripten::val::array();
 
-			// explicit const T& for std::vector<bool>
-
-			for (const T& i : v)
-				a.call<void>("push", i);
+			for (auto& i : v)
+				a.call<void>("push", detail::js_arg(detail::forward_like<V>(i)));
 
 			return a;
 		}
@@ -254,12 +308,13 @@ struct convert_map
 	using key_type = typename Map::key_type;
 	using mapped_type = typename Map::mapped_type;
 
-	static emscripten::val js(const Map& m)
+	template <detail::same_as_cvref<Map> M>
+	static emscripten::val js(M&& m)
 	{
 		auto jm = emscripten::val::global("Map").new_();
 
-		for (const auto& [key, value] : m)
-			jm.call<void>("set", key, value);
+		for (auto& [key, value] : m)
+			jm.call<void>("set", detail::js_arg(key), detail::js_arg(detail::forward_like<M>(value)));
 
 		return jm;
 	}
@@ -312,7 +367,7 @@ struct convert_set
 		auto js = emscripten::val::global("Set").new_();
 
 		for (const auto& key : s)
-			js.call<void>("add", key);
+			js.call<void>("add", detail::js_arg(key));
 
 		return js;
 	}
@@ -364,7 +419,8 @@ struct convert<std::function<R(Args...)>>
 {
 	using function_type = std::function<R(Args...)>;
 
-	static emscripten::val js(const function_type& func)
+	template <detail::same_as_cvref<function_type> F>
+	static emscripten::val js(F&& func)
 	{
 		if (!func)
 			return emscripten::val::null();
@@ -374,9 +430,9 @@ struct convert<std::function<R(Args...)>>
 		if (auto target = func.template target<js_function<R(Args...)>>())
 			return target->function;
 
-		// JavaScript function owns a copy of std::function, destroyed after the function is garbage collected
+		// JavaScript function owns a copy of std::function (moved from rvalue), destroyed after the function is garbage collected
 
-		return detail::make_function(&invoke, &destroy, new function_type(func));
+		return detail::make_function(&invoke, &destroy, new function_type(std::forward<F>(func)));
 	}
 
 	static function_type cpp(const emscripten::val& value)
@@ -425,13 +481,14 @@ struct convert<Struct>
 {
 	using fields = typename struct_<Struct>::fields;
 
-	static emscripten::val js(const Struct& value)
+	template <detail::same_as_cvref<Struct> S>
+	static emscripten::val js(S&& value)
 	{
 		auto obj = emscripten::val::object();
 
 		meta::for_each<fields>([&]<typename Field>()
 		{
-			obj.set((const char*)Field::name, value.*Field::ptr);
+			obj.set((const char*)Field::name, convert_js(detail::forward_like<S>(value.*Field::ptr)));
 		});
 
 		return obj;
@@ -474,9 +531,12 @@ struct BindingType<T>
 {
 	using WireType = EM_VAL;
 
-	static WireType toWireType(const T& value, rvp::default_tag)
+	// Embind forwards rvalue arguments (emscripten::val calls) and results.
+
+	template <typename V>
+	static WireType toWireType(V&& value, rvp::default_tag)
 	{
-		return scapix::bridge::js::convert<T>::js(value).release_ownership();
+		return scapix::bridge::js::convert<T>::js(std::forward<V>(value)).release_ownership();
 	}
 
 	static T fromWireType(WireType wire)

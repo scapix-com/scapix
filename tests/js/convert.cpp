@@ -5,6 +5,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/catch_template_test_macros.hpp>
 
+#include <array>
 #include <cstdint>
 #include <functional>
 #include <limits>
@@ -67,6 +68,20 @@ bool throws_type_error(const val& value)
 
 	return false;
 }
+
+// Callable counting its copies, larger than std::function small buffer: moving std::function doesn't copy it.
+
+struct copy_counter
+{
+	explicit copy_counter(int& copies) : copies(&copies) {}
+	copy_counter(const copy_counter& other) : copies(other.copies) { ++*copies; }
+	copy_counter(copy_counter&&) noexcept = default;
+
+	std::string operator()(int i) const { return std::to_string(i); }
+
+	int* copies;
+	std::array<char, 64> large{};
+};
 
 } // namespace
 
@@ -420,5 +435,68 @@ TEST_CASE("std::function to JavaScript function", "[js][convert]")
 		auto call = convert_js(std::function<void(std::function<void()>)>([](std::function<void()> f) { f(); }));
 		auto thrown = js("new SyntaxError('from JavaScript')");
 		CHECK(js_thrown(call, js("(e) => () => { throw e; }")(thrown)).strictlyEquals(thrown));
+	}
+}
+
+TEST_CASE("std::function moved from rvalue, copied from lvalue", "[js][convert]")
+{
+	using function = std::function<std::string(int)>;
+
+	int copies = 0;
+	function f{copy_counter(copies)};
+	REQUIRE(copies == 0);
+
+	SECTION("std::function")
+	{
+		auto copied = convert_js(f);
+		CHECK(copies == 1);
+
+		auto moved = convert_js(std::move(f));
+		CHECK(copies == 1);
+		CHECK(moved(val(1)).as<std::string>() == "1");
+	}
+
+	SECTION("struct field")
+	{
+		handler h{1, f};
+		copies = 0;
+
+		convert_js(h);
+		CHECK(copies == 1);
+
+		auto moved = convert_js(std::move(h));
+		CHECK(copies == 1);
+		CHECK(moved["callback"](val(2)).as<std::string>() == "2");
+	}
+
+	SECTION("vector element, map value")
+	{
+		std::vector<function> v(1, f);
+		std::map<std::string, function> m;
+		m.emplace("a", f);
+		copies = 0;
+
+		convert_js(v);
+		convert_js(m);
+		CHECK(copies == 2);
+
+		auto moved_v = convert_js(std::move(v));
+		auto moved_m = convert_js(std::move(m));
+		CHECK(copies == 2);
+		CHECK(moved_v[0](val(3)).as<std::string>() == "3");
+		CHECK(moved_m.call<val>("get", val("a"))(val(4)).as<std::string>() == "4");
+	}
+
+	SECTION("argument of JavaScript function")
+	{
+		CHECK(scapix::bridge::js::call_js<std::string>(js("(f) => f(5)"), nullptr, std::move(f)) == "5");
+		CHECK(copies == 0);
+	}
+
+	SECTION("result of C++ function called from JavaScript")
+	{
+		auto make = convert_js(std::function<function()>([&] { return function{copy_counter(copies)}; }));
+		CHECK(make()(val(6)).as<std::string>() == "6");
+		CHECK(copies == 0);
 	}
 }
