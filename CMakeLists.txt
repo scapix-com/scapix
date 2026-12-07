@@ -3,6 +3,7 @@ cmake_minimum_required(VERSION 3.28...4.5)
 project(scapix LANGUAGES CXX)
 
 set(SCAPIX_BRIDGE "cpp" CACHE STRING "cpp, java, objc, python, js, cs")
+option(SCAPIX_BUILD_TESTS "Build tests of SCAPIX_BRIDGE (if any)" ${PROJECT_IS_TOP_LEVEL})
 set(_SCAPIX_PATH ${CMAKE_CURRENT_SOURCE_DIR} CACHE INTERNAL "")
 
 message(STATUS "SCAPIX_BRIDGE: ${SCAPIX_BRIDGE}")
@@ -74,6 +75,11 @@ endif()
 
 target_include_directories(scapix ${scapix_public} ${_SCAPIX_PATH}/source)
 target_compile_definitions(scapix ${scapix_public} SCAPIX_BRIDGE=${SCAPIX_BRIDGE} SCAPIX_BRIDGE_${SCAPIX_BRIDGE})
+
+if(SCAPIX_BUILD_TESTS AND IS_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/tests/${SCAPIX_BRIDGE})
+    enable_testing()
+    add_subdirectory(tests)
+endif()
 
 function(camel_case source target)
     set(up true)

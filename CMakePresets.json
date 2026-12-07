@@ -1,0 +1,40 @@
+{
+  "version": 6,
+  "cmakeMinimumRequired": { "major": 3, "minor": 28, "patch": 0 },
+  "configurePresets": [
+    {
+      "name": "cmodule",
+      "hidden": true,
+      "description": "Dependencies provided by cmodule (built from source as part of the build)",
+      "binaryDir": "${sourceDir}/build/${presetName}",
+      "cacheVariables": {
+        "CMAKE_PROJECT_TOP_LEVEL_INCLUDES": "${sourceDir}/cmake/cmodule.cmake"
+      }
+    },
+    {
+      "name": "objc",
+      "displayName": "Objective-C bridge (macOS)",
+      "inherits": "cmodule",
+      "cacheVariables": {
+        "SCAPIX_BRIDGE": "objc"
+      },
+      "condition": { "type": "equals", "lhs": "${hostSystemName}", "rhs": "Darwin" }
+    }
+  ],
+  "buildPresets": [
+    { "name": "objc", "configurePreset": "objc", "configuration": "Debug" }
+  ],
+  "testPresets": [
+    { "name": "objc", "configurePreset": "objc", "configuration": "Debug", "output": { "outputOnFailure": true } }
+  ],
+  "workflowPresets": [
+    {
+      "name": "objc",
+      "steps": [
+        { "type": "configure", "name": "objc" },
+        { "type": "build", "name": "objc" },
+        { "type": "test", "name": "objc" }
+      ]
+    }
+  ]
+}
