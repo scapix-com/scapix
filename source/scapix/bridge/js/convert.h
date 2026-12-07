@@ -180,13 +180,15 @@ struct convert<emscripten::val, std::set<K, C, A>>
 	{
 		std::set<K, C, A> s;
 
+		auto values = val.call<emscripten::val>("values");
+
 		auto size = val["size"].as<unsigned>();
 
-		for (int i = 0; i < size; ++i)
+		for (unsigned n = 0; n < size; ++n)
 		{
 			s.emplace
 			(
-				convert_cpp<K>(val[i])
+				convert_cpp<K>(values.call<emscripten::val>("next")["value"])
 			);
 		}
 
@@ -252,13 +254,15 @@ struct convert<emscripten::val, std::unordered_set<K, H, KE, A>>
 	{
 		std::unordered_set<K, H, KE, A> s;
 
+		auto values = val.call<emscripten::val>("values");
+
 		auto size = val["size"].as<unsigned>();
 
-		for (int i = 0; i < size; ++i)
+		for (unsigned n = 0; n < size; ++n)
 		{
 			s.emplace
 			(
-				convert_cpp<K>(val[i])
+				convert_cpp<K>(values.call<emscripten::val>("next")["value"])
 			);
 		}
 
