@@ -19,29 +19,30 @@ namespace scapix::bridge::objc {
 template <typename ObjC, typename Cpp, typename>
 struct convert_shared;
 
+// Releases reference to BridgeObject held by C++ object (implemented in BridgeObject.mm).
+
+void release_wrapper(CFTypeRef wrapper) noexcept;
+
 class object_base
 {
 protected:
 
+	// BridgeObject represents C++ object, not its value:
+	// copied or moved C++ object keeps its own BridgeObject.
+
 	object_base() = default;
-	object_base(const object_base&) {}
-	object_base(object_base&& other) : wrapper(other.wrapper) { other.wrapper = nullptr; }
-	object_base& operator =(const object_base&) { return *this; }
-	object_base& operator =(object_base&& other) { object_base(std::move(other)).swap(*this); return *this; }
+	object_base(const object_base&) noexcept {}
+	object_base(object_base&&) noexcept {}
+	object_base& operator =(const object_base&) noexcept { return *this; }
+	object_base& operator =(object_base&&) noexcept { return *this; }
 
 	~object_base()
 	{
 		if (wrapper)
-			CFRelease(wrapper);
+			release_wrapper(wrapper);
 	}
 
 private:
-
-	void swap(object_base& other)
-	{
-		using std::swap;
-		swap(wrapper, other.wrapper);
-	}
 
 	template <typename T>
 	friend void attach(const std::shared_ptr<T>& cpp, CFTypeRef objc)
@@ -92,7 +93,9 @@ inline void object_base::attach(CFTypeRef obj, std::shared_ptr<object_base> shar
 	assert(!wrapper);
 	wrapper = obj;
 
-	[(__bridge BridgeObject*)obj attachObject:shared_this];
+	// BridgeObject retains itself on behalf of C++ object, released by release_wrapper().
+
+	[(__bridge BridgeObject*)obj attachObject:std::move(shared_this)];
 }
 
 // to do: with indirect inheritance support,
@@ -104,7 +107,7 @@ inline Wrapper object_base::get_wrapper(std::shared_ptr<object_base> shared_this
 	if (!wrapper)
 	{
 		Wrapper w = [std::remove_pointer_t<Wrapper> alloc];
-		attach(CFBridgingRetain(w), shared_this);
+		attach((__bridge CFTypeRef)w, std::move(shared_this));
 		return w;
 	}
 
@@ -120,7 +123,7 @@ struct init_impl<void(Args...)>
 	template <typename T, typename Wrapper, typename ...ObjcArgs>
 	static void init(Wrapper* wrapper, ObjcArgs... args)
 	{
-		attach(std::make_shared<T>(objc::convert_cpp<Args>(std::forward<ObjcArgs>(args))...), CFBridgingRetain(wrapper));
+		attach(std::make_shared<T>(objc::convert_cpp<Args>(std::forward<ObjcArgs>(args))...), (__bridge CFTypeRef)wrapper);
 	}
 };
 
@@ -187,7 +190,7 @@ struct convert<Wrapper, Bridge>
 {
 	static Bridge& cpp(Wrapper value)
 	{
-		return *static_cast<Bridge*>(value->shared.get());
+		return *static_cast<Bridge*>(value->cpp_object);
 	}
 };
 
@@ -199,7 +202,7 @@ struct convert_shared<Wrapper, Bridge>
 		if (!value)
 			return nullptr;
 
-		return std::static_pointer_cast<Bridge>(value->shared);
+		return std::static_pointer_cast<Bridge>(value->cpp_weak.lock());
 	}
 
 	static Wrapper objc(std::shared_ptr<Bridge> value)

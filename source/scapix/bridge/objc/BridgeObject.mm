@@ -1,86 +1,127 @@
-// this file should be compiled with: -fno-objc-arc
+/*
+	scapix/bridge/objc/BridgeObject.mm
+
+	Copyright (c) 2019-2026 Boris Rasin (boris@scapix.com)
+*/
+
+#if __has_feature(objc_arc)
+#error BridgeObject.mm overrides retain and release: compile it with -fno-objc-arc
+#endif
 
 #include <scapix/bridge/objc/object.h>
 #import "BridgeObjectPrivate.h"
 
-@implementation BridgeObject
+using scapix::bridge::objc::object_base;
 
--(void)attachObject:(std::shared_ptr<scapix::bridge::objc::object_base>)ptr
+namespace {
+
+// Called when objc_refs changes from -1 to 0.
+// Returns false if C++ object is gone.
+
+bool acquire(os_unfair_lock& cpp_lock, const std::atomic<std::intptr_t>& objc_refs, std::shared_ptr<object_base>& cpp_shared, const std::weak_ptr<object_base>& cpp_weak)
 {
-	weak = ptr;
-	shared = ptr;
+	os_unfair_lock_lock(&cpp_lock);
+
+	if (objc_refs >= 0 && !cpp_shared)
+		cpp_shared = cpp_weak.lock();
+
+	bool alive = static_cast<bool>(cpp_shared);
+
+	os_unfair_lock_unlock(&cpp_lock);
+	return alive;
 }
 
--(BOOL)retainWeakReference
+// Called when objc_refs changes from 0 to -1.
+// Caller must release returned reference to C++ object after unlocking: this may destroy C++ object.
+
+std::shared_ptr<object_base> relinquish(os_unfair_lock& cpp_lock, const std::atomic<std::intptr_t>& objc_refs, std::shared_ptr<object_base>& cpp_shared)
 {
-	// from NSObject.mm:
-	// _objc_rootTryRetain() is called exclusively by _objc_loadWeak(),
-	// which already acquired the lock on our behalf.
+	std::shared_ptr<object_base> last;
 
-	std::lock_guard<std::recursive_mutex> lock(mutex);
+	os_unfair_lock_lock(&cpp_lock);
 
-	if (!shared)
-	{
-		shared = weak.lock();
+	if (objc_refs < 0)
+		last.swap(cpp_shared);
 
-		if (!shared)
-			return NO;
-	}
+	os_unfair_lock_unlock(&cpp_lock);
+	return last;
+}
 
-	// We know this will always return YES since at this point
-	// we are holding strong reference to scapix::bridge::objc::object_base,
-	// which is holding strong reference to us.
+} // namespace
 
-	return [super retainWeakReference];
+@implementation BridgeObject
+
+-(void)attachObject:(std::shared_ptr<object_base>)ptr
+{
+	os_unfair_lock_lock(&cpp_lock);
+
+	cpp_object = ptr.get();
+	cpp_weak = ptr;
+
+	if (objc_refs >= 0)
+		cpp_shared.swap(ptr);
+
+	os_unfair_lock_unlock(&cpp_lock);
+
+	// Reference held by C++ object (not counted in objc_refs).
+
+	[super retain];
+}
+
+-(void)detachObject
+{
+	// Reference held by C++ object (not counted in objc_refs).
+
+	[super release];
 }
 
 -(instancetype)retain
 {
-	{
-		std::lock_guard<std::recursive_mutex> lock(mutex);
-
-		if (!shared)
-			// This can only happen from object<T>::get_wrapper()
-			// and we know weak.lock() will succeed.
-			shared = weak.lock();
-	}
+	if (objc_refs.fetch_add(1) == -1)
+		acquire(cpp_lock, objc_refs, cpp_shared, cpp_weak);
 
 	return [super retain];
 }
 
+-(BOOL)retainWeakReference
+{
+	// Called by objc_loadWeakRetained() with runtime's side table locked.
+	// Taking cpp_lock here is safe: it is never held while calling into the runtime.
+
+	if (objc_refs.fetch_add(1) == -1 && !acquire(cpp_lock, objc_refs, cpp_shared, cpp_weak))
+	{
+		// C++ object is gone: it released this object, which is about to be deallocated.
+
+		--objc_refs;
+		return NO;
+	}
+
+	// Succeeds: this object is not deallocating while C++ object (holding a reference to it) is alive.
+
+	return [super retainWeakReference];
+}
+
 -(oneway void)release
 {
-	// Since retainWeakReference already holds some lock that [super release] will try to acquire,
-	// we cannot call [super release] while holding our mutex.
+	// If this is the last Objective-C reference, release reference to C++ object
+	// after [super release] (at the end of scope): this may destroy C++ object,
+	// which then releases (and deallocates) this object.
 
-	{
-		std::unique_lock<std::recursive_mutex> lock(mutex);
+	std::shared_ptr<object_base> last;
 
-		if ([super retainCount] == 2)
-		{
-			if (!shared)
-			{
-				// We have entered release recursively.
-				// Can't call [super release] here because frame above also holds the mutex.
-				// Set the flag for frame above to call [super release] twice.
-
-				second_release_call = true;
-				return;
-			}
-
-			// This may lead to recursive release.
-
-			shared.reset();
-
-			if (second_release_call)
-			{
-				lock.unlock();
-				[super release];
-			}
-		}
-	}
+	if (objc_refs.fetch_sub(1) == 0)
+		last = relinquish(cpp_lock, objc_refs, cpp_shared);
 
 	[super release];
 }
 
 @end
+
+namespace scapix::bridge::objc {
+
+void release_wrapper(CFTypeRef wrapper) noexcept
+{
+	[(__bridge BridgeObject*)wrapper detachObject];
+}
+
+} // namespace scapix::bridge::objc
