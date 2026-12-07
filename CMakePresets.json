@@ -19,13 +19,27 @@
         "SCAPIX_BRIDGE": "objc"
       },
       "condition": { "type": "equals", "lhs": "${hostSystemName}", "rhs": "Darwin" }
+    },
+    {
+      "name": "js",
+      "displayName": "JavaScript bridge (Emscripten, tests run in Node.js)",
+      "description": "Requires emsdk environment (emsdk_env): EMSDK variable and node in PATH",
+      "inherits": "cmodule",
+      "generator": "Ninja",
+      "cacheVariables": {
+        "SCAPIX_BRIDGE": "js",
+        "CMAKE_BUILD_TYPE": "Debug",
+        "CMAKE_TOOLCHAIN_FILE": "$env{EMSDK}/upstream/emscripten/cmake/Modules/Platform/Emscripten.cmake"
+      }
     }
   ],
   "buildPresets": [
-    { "name": "objc", "configurePreset": "objc", "configuration": "Debug" }
+    { "name": "objc", "configurePreset": "objc", "configuration": "Debug" },
+    { "name": "js", "configurePreset": "js" }
   ],
   "testPresets": [
-    { "name": "objc", "configurePreset": "objc", "configuration": "Debug", "output": { "outputOnFailure": true } }
+    { "name": "objc", "configurePreset": "objc", "configuration": "Debug", "output": { "outputOnFailure": true } },
+    { "name": "js", "configurePreset": "js", "output": { "outputOnFailure": true } }
   ],
   "workflowPresets": [
     {
@@ -34,6 +48,14 @@
         { "type": "configure", "name": "objc" },
         { "type": "build", "name": "objc" },
         { "type": "test", "name": "objc" }
+      ]
+    },
+    {
+      "name": "js",
+      "steps": [
+        { "type": "configure", "name": "js" },
+        { "type": "build", "name": "js" },
+        { "type": "test", "name": "js" }
       ]
     }
   ]
