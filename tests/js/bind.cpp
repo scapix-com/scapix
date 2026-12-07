@@ -53,7 +53,7 @@ class shape_scapix : public scapix::bridge::js::wrapper<shape>
 {
 public:
 
-	EMSCRIPTEN_WRAPPER(shape_scapix);
+	using scapix::bridge::js::wrapper<shape>::wrapper;
 
 	std::string name() const override { return call<std::string>("name"); }
 	std::vector<int> scale(const std::vector<int>& p1, int p2) const override { return call<std::vector<int>>("scale", std::forward<const std::vector<int>&>(p1), std::forward<int>(p2)); }
@@ -78,7 +78,7 @@ class producer_scapix : public scapix::bridge::js::wrapper<producer>
 {
 public:
 
-	EMSCRIPTEN_WRAPPER(producer_scapix);
+	using scapix::bridge::js::wrapper<producer>::wrapper;
 
 	void produce(std::function<void(int)> p1) const override { return call<void>("produce", std::forward<std::function<void(int)>>(p1)); }
 };
