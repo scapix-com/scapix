@@ -1,18 +1,18 @@
 /*
-	scapix/link/cs/exception.h
+	scapix/bridge/cs/exception.h
 
 	Copyright (c) 2019-2026 Boris Rasin (boris@scapix.com)
 */
 
-#ifndef SCAPIX_LINK_CS_EXCEPTION_H
-#define SCAPIX_LINK_CS_EXCEPTION_H
+#ifndef SCAPIX_BRIDGE_CS_EXCEPTION_H
+#define SCAPIX_BRIDGE_CS_EXCEPTION_H
 
 #include <string>
 #include <exception>
-#include <scapix/link/cs/api.h>
-#include <scapix/link/cs/ref.h>
+#include <scapix/bridge/cs/api.h>
+#include <scapix/bridge/cs/ref.h>
 
-namespace scapix::link::cs {
+namespace scapix::bridge::cs {
 
 class exception : public std::exception
 {
@@ -51,6 +51,6 @@ private:
 
 };
 
-} // namespace scapix::link::cs
+} // namespace scapix::bridge::cs
 
-#endif // SCAPIX_LINK_CS_EXCEPTION_H
+#endif // SCAPIX_BRIDGE_CS_EXCEPTION_H

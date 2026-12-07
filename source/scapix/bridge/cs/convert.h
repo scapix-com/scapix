@@ -1,11 +1,11 @@
 /*
-	scapix/link/cs/convert.h
+	scapix/bridge/cs/convert.h
 
 	Copyright (c) 2019-2026 Boris Rasin (boris@scapix.com)
 */
 
-#ifndef SCAPIX_LINK_CS_CONVERT_H
-#define SCAPIX_LINK_CS_CONVERT_H
+#ifndef SCAPIX_BRIDGE_CS_CONVERT_H
+#define SCAPIX_BRIDGE_CS_CONVERT_H
 
 #include <stdexcept>
 #include <string>
@@ -18,11 +18,11 @@
 #include <scapix/core/tuple.h>
 #include <scapix/core/meta/for_each.h>
 #include <scapix/core/meta/transform.h>
-#include <scapix/link/cs/type_traits.h>
-#include <scapix/link/cs/api.h>
-#include <scapix/link/cs/ref.h>
+#include <scapix/bridge/cs/type_traits.h>
+#include <scapix/bridge/cs/api.h>
+#include <scapix/bridge/cs/ref.h>
 
-namespace scapix::link::cs {
+namespace scapix::bridge::cs {
 
 using api::param;
 using api::param_t;
@@ -349,6 +349,6 @@ struct convert<Cs, Struct, std::enable_if_t<is_struct_v<Struct>>>
 	}
 };
 
-} // namespace scapix::link::cs
+} // namespace scapix::bridge::cs
 
-#endif // SCAPIX_LINK_CS_CONVERT_H
+#endif // SCAPIX_BRIDGE_CS_CONVERT_H

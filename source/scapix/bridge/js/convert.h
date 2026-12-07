@@ -1,11 +1,11 @@
 /*
-	scapix/link/js/convert.h
+	scapix/bridge/js/convert.h
 
 	Copyright (c) 2019-2026 Boris Rasin (boris@scapix.com)
 */
 
-#ifndef SCAPIX_LINK_JS_CONVERT_H
-#define SCAPIX_LINK_JS_CONVERT_H
+#ifndef SCAPIX_BRIDGE_JS_CONVERT_H
+#define SCAPIX_BRIDGE_JS_CONVERT_H
 
 #include <stdexcept>
 #include <memory>
@@ -20,10 +20,10 @@
 #include <scapix/core/type_traits.h>
 #include <scapix/core/fixed_string.h>
 #include <scapix/core/meta/for_each.h>
-#include <scapix/link/js/type_traits.h>
-#include <scapix/link/js/struct.h>
+#include <scapix/bridge/js/type_traits.h>
+#include <scapix/bridge/js/struct.h>
 
-namespace scapix::link::js {
+namespace scapix::bridge::js {
 
 template <typename T>
 struct param
@@ -384,6 +384,6 @@ struct convert<emscripten::val, Struct, std::enable_if_t<is_struct_v<Struct>>>
 
 };
 
-} // namespace scapix::link::js
+} // namespace scapix::bridge::js
 
-#endif // SCAPIX_LINK_JS_CONVERT_H
+#endif // SCAPIX_BRIDGE_JS_CONVERT_H

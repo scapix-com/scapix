@@ -1,16 +1,16 @@
 /*
-	scapix/link/js/struct.h
+	scapix/bridge/js/struct.h
 
 	Copyright (c) 2019-2026 Boris Rasin (boris@scapix.com)
 */
 
-#ifndef SCAPIX_LINK_JS_STRUCT_H
-#define SCAPIX_LINK_JS_STRUCT_H
+#ifndef SCAPIX_BRIDGE_JS_STRUCT_H
+#define SCAPIX_BRIDGE_JS_STRUCT_H
 
 #include <type_traits>
 #include <scapix/core/fixed_string.h>
 
-namespace scapix::link::js {
+namespace scapix::bridge::js {
 
 template <typename Struct>
 struct struct_;
@@ -31,6 +31,6 @@ struct field
 	static constexpr auto ptr = Ptr;
 };
 
-} // namespace scapix::link::js
+} // namespace scapix::bridge::js
 
-#endif // SCAPIX_LINK_JS_STRUCT_H
+#endif // SCAPIX_BRIDGE_JS_STRUCT_H

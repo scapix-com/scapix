@@ -1,17 +1,17 @@
 /*
-	scapix/link/js/bind.h
+	scapix/bridge/js/bind.h
 
 	Copyright (c) 2019-2026 Boris Rasin (boris@scapix.com)
 */
 
-#ifndef SCAPIX_LINK_JS_BIND_H
-#define SCAPIX_LINK_JS_BIND_H
+#ifndef SCAPIX_BRIDGE_JS_BIND_H
+#define SCAPIX_BRIDGE_JS_BIND_H
 
 #include <emscripten/bind.h>
 #include <scapix/core/remove_function_qualifiers.h>
-#include <scapix/link/js/convert.h>
+#include <scapix/bridge/js/convert.h>
 
-namespace scapix::link::js {
+namespace scapix::bridge::js {
 
 template <typename Class, typename... Args>
 std::shared_ptr<Class> constructor(param_t<Args>... args)
@@ -73,6 +73,6 @@ protected:
 
 };
 
-} // namespace scapix::link::js
+} // namespace scapix::bridge::js
 
-#endif // SCAPIX_LINK_JS_BIND_H
+#endif // SCAPIX_BRIDGE_JS_BIND_H

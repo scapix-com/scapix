@@ -1,15 +1,15 @@
 /*
-	scapix/link/js/type_traits.h
+	scapix/bridge/js/type_traits.h
 
 	Copyright (c) 2019-2026 Boris Rasin (boris@scapix.com)
 */
 
-#ifndef SCAPIX_LINK_JS_TYPE_TRAITS_H
-#define SCAPIX_LINK_JS_TYPE_TRAITS_H
+#ifndef SCAPIX_BRIDGE_JS_TYPE_TRAITS_H
+#define SCAPIX_BRIDGE_JS_TYPE_TRAITS_H
 
 #include <type_traits>
 
-namespace scapix::link::js {
+namespace scapix::bridge::js {
 
 template<typename T>
 struct is_native : std::false_type {};
@@ -32,6 +32,6 @@ template<> struct is_native<double> : std::true_type {};
 template<typename T>
 constexpr bool is_native_v = is_native<T>::value;
 
-} // namespace scapix::link::js
+} // namespace scapix::bridge::js
 
-#endif // SCAPIX_LINK_JS_TYPE_TRAITS_H
+#endif // SCAPIX_BRIDGE_JS_TYPE_TRAITS_H

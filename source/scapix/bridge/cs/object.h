@@ -10,18 +10,14 @@
 #include <memory>
 #include <cassert>
 #include <concepts>
-#include <scapix/link/cs/ref.h>
-#include <scapix/link/cs/convert.h>
+#include <scapix/bridge/cs/ref.h>
+#include <scapix/bridge/cs/convert.h>
 
 #ifdef ENABLE_IL2CPP
 #define SCAPIX_NO_RESURRECTION
 #endif
 
-namespace scapix {
-namespace bridge::cs {
-
-using link::cs::ref;
-using link::cs::ref_type;
+namespace scapix::bridge::cs {
 
 class object_base
 {
@@ -35,13 +31,13 @@ protected:
 
 private:
 
-	friend struct link::cs::api::cpp_api;
+	friend struct api::cpp_api;
 
 	template <typename T, typename ...Args>
-	friend object_base* init(link::cs::api::handle_type weak_wrapper, Args&&... args);
+	friend object_base* init(api::handle_type weak_wrapper, Args&&... args);
 
 	template <typename Cs, typename Cpp, typename>
-	friend struct link::cs::convert_shared;
+	friend struct convert_shared;
 
 	void attach(ref<> weak, std::shared_ptr<object_base> shared)
 	{
@@ -61,7 +57,7 @@ private:
 
 		if (!strong)
 		{
-			strong = ref<>(link::cs::api::class_info<T>::cs_api.create(this));
+			strong = ref<>(api::class_info<T>::cs_api.create(this));
 #ifdef SCAPIX_NO_RESURRECTION
 			attach(ref<>(strong, ref_type::weak), shared);
 #else
@@ -119,7 +115,7 @@ protected:
 };
 
 template <typename T, typename ...Args>
-object_base* init(link::cs::api::handle_type weak_wrapper, Args&&... args)
+object_base* init(api::handle_type weak_wrapper, Args&&... args)
 {
 	auto obj = std::make_shared<T>(std::forward<Args>(args)...);
 	auto ptr = obj.get();
@@ -127,11 +123,7 @@ object_base* init(link::cs::api::handle_type weak_wrapper, Args&&... args)
 	return ptr;
 }
 
-} // namespace bridge::cs
-
-namespace link::cs {
-
-template <std::derived_from<bridge::cs::object_base> T>
+template <std::derived_from<object_base> T>
 struct convert_shared<ref<>, T>
 {
 	static std::shared_ptr<T> cpp(ref<> v)
@@ -139,7 +131,7 @@ struct convert_shared<ref<>, T>
 		if (!v)
 			return nullptr;
 
-		return std::static_pointer_cast<T>(link::cs::api::get_cpp(v)->scapix_shared());
+		return std::static_pointer_cast<T>(api::get_cpp(v)->scapix_shared());
 	}
 
 	static ref<> cs(std::shared_ptr<T> v)
@@ -152,7 +144,6 @@ struct convert_shared<ref<>, T>
 	}
 };
 
-} // namespace link::cs
-} // namespace scapix
+} // namespace scapix::bridge::cs
 
 #endif // SCAPIX_BRIDGE_CS_OBJECT_H

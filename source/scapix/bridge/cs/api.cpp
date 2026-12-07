@@ -1,16 +1,16 @@
 /*
-	scapix/link/cs/api.cpp
+	scapix/bridge/cs/api.cpp
 
 	Copyright (c) 2019-2026 Boris Rasin (boris@scapix.com)
 */
 
-#include <scapix/link/cs/api.h>
-#include <scapix/link/cs/exception.h>
+#include <scapix/bridge/cs/api.h>
+#include <scapix/bridge/cs/exception.h>
 #include <scapix/bridge/cs/object.h>
 
-namespace scapix::link::cs::api {
+namespace scapix::bridge::cs::api {
 
-bool cpp_api::finalize(bridge::cs::object_base* obj)
+bool cpp_api::finalize(object_base* obj)
 {
 	return obj->finalize();
 }
@@ -31,4 +31,4 @@ void throw_exception()
 	}
 }
 
-} // namespace scapix::link::cs::api
+} // namespace scapix::bridge::cs::api

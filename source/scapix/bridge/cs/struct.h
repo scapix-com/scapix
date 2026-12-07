@@ -1,15 +1,15 @@
 /*
-	scapix/link/objc/struct.h
+	scapix/bridge/cs/struct.h
 
 	Copyright (c) 2019-2026 Boris Rasin (boris@scapix.com)
 */
 
-#ifndef SCAPIX_LINK_OBJC_STRUCT_H
-#define SCAPIX_LINK_OBJC_STRUCT_H
+#ifndef SCAPIX_BRIDGE_CS_STRUCT_H
+#define SCAPIX_BRIDGE_CS_STRUCT_H
 
 #include <type_traits>
 
-namespace scapix::link::objc {
+namespace scapix::bridge::cs {
 
 template <typename Struct>
 struct struct_;
@@ -23,6 +23,6 @@ struct is_struct<T, std::void_t<typename struct_<T>::fields>> : std::true_type {
 template <typename T>
 constexpr bool is_struct_v = is_struct<T>::value;
 
-} // namespace scapix::link::objc
+} // namespace scapix::bridge::cs
 
-#endif // SCAPIX_LINK_OBJC_STRUCT_H
+#endif // SCAPIX_BRIDGE_CS_STRUCT_H

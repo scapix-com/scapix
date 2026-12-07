@@ -1,20 +1,20 @@
 /*
-	scapix/link/cs/function.h
+	scapix/bridge/cs/function.h
 
 	Copyright (c) 2019-2026 Boris Rasin (boris@scapix.com)
 */
 
-#ifndef SCAPIX_LINK_CS_FUNCTION_H
-#define SCAPIX_LINK_CS_FUNCTION_H
+#ifndef SCAPIX_BRIDGE_CS_FUNCTION_H
+#define SCAPIX_BRIDGE_CS_FUNCTION_H
 
 #include <scapix/core/tuple.h>
 #include <scapix/core/remove_function_qualifiers.h>
-#include <scapix/link/cs/convert.h>
-#include <scapix/link/cs/exception.h>
-#include <scapix/link/cs/ref.h>
+#include <scapix/bridge/cs/convert.h>
+#include <scapix/bridge/cs/exception.h>
+#include <scapix/bridge/cs/ref.h>
 #include <scapix/bridge/cs/object.h>
 
-namespace scapix::link::cs {
+namespace scapix::bridge::cs {
 
 template <typename ...Functions>
 struct function_table
@@ -29,7 +29,7 @@ private:
 
 	static api::handle_type func(api::handle_type weak_wrapper, param_t<Args>... args)
 	{
-		return bridge::cs::init<T>(weak_wrapper, param_cpp<Args>(args)...);
+		return cs::init<T>(weak_wrapper, param_cpp<Args>(args)...);
 	}
 
 public:
@@ -52,7 +52,7 @@ private:
 	template <typename R, typename ...Args, typename Class>
 	struct impl<R(Class::*)(Args...)>
 	{
-		static param_t<R> func(bridge::cs::object_base* thiz, param_t<Args>... args)
+		static param_t<R> func(object_base* thiz, param_t<Args>... args)
 		{
 			try
 			{
@@ -127,6 +127,6 @@ public:
 
 };
 
-} // namespace scapix::link::cs
+} // namespace scapix::bridge::cs
 
-#endif // SCAPIX_LINK_CS_FUNCTION_H
+#endif // SCAPIX_BRIDGE_CS_FUNCTION_H

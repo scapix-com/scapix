@@ -22,9 +22,8 @@ set(bridges
 find_package(ScapixBin REQUIRED)
 
 file(GLOB_RECURSE bridge_sources CONFIGURE_DEPENDS ${_SCAPIX_PATH}/source/scapix/bridge/${SCAPIX_BRIDGE}/*.cpp ${_SCAPIX_PATH}/source/scapix/bridge/${SCAPIX_BRIDGE}/*.mm)
-file(GLOB_RECURSE link_sources CONFIGURE_DEPENDS ${_SCAPIX_PATH}/source/scapix/link/${SCAPIX_BRIDGE}/*.cpp ${_SCAPIX_PATH}/source/scapix/link/${SCAPIX_BRIDGE}/*.mm)
 
-if(bridge_sources OR link_sources)
+if(bridge_sources)
     add_library(scapix)
     set(scapix_public PUBLIC)
 else()
@@ -52,10 +51,7 @@ endif()
 
 foreach(bridge ${bridges})
     if(NOT SCAPIX_BRIDGE STREQUAL bridge)
-        file(GLOB_RECURSE bridge_sources
-            ${_SCAPIX_PATH}/source/scapix/link/${bridge}/*.*
-            ${_SCAPIX_PATH}/source/scapix/bridge/${bridge}/*.*
-        )
+        file(GLOB_RECURSE bridge_sources ${_SCAPIX_PATH}/source/scapix/bridge/${bridge}/*.*)
         set_source_files_properties(${bridge_sources} PROPERTIES HEADER_FILE_ONLY TRUE)
     endif()
 endforeach()
@@ -308,9 +304,9 @@ foreach(filename ${bridge_headers})
 endforeach(filename)
 file(APPEND "${generated_cs_cpp}" "
 extern \"C\" SCAPIX_EXPORT
-const scapix::link::cs::api::cpp_api* SCAPIX_CALL ScapixInit(const scapix::link::cs::api::cs_api* funcs)
+const scapix::bridge::cs::api::cpp_api* SCAPIX_CALL ScapixInit(const scapix::bridge::cs::api::cs_api* funcs)
 {
-    auto ret = scapix::link::cs::api::init(funcs);
+    auto ret = scapix::bridge::cs::api::init(funcs);
 
 ")
 foreach(filename ${bridge_headers})
@@ -342,7 +338,7 @@ namespace ${scapix_project_name_camel} {
     public static class ScapixConfig
     {
         [System.Runtime.InteropServices.DllImport(\"${scapix_output_name}\")]
-        static extern System.IntPtr ScapixInit(Scapix.Link.API.CsApi funcTable);
+        static extern System.IntPtr ScapixInit(Scapix.Bridge.API.CsApi funcTable);
 ")
 
 foreach(import_target ${SCAPIX_IMPORT_TARGETS})
@@ -354,13 +350,13 @@ foreach(import_target ${SCAPIX_IMPORT_TARGETS})
     file(APPEND "${generated_cs_cs}"
 "
         [System.Runtime.InteropServices.DllImport(\"${import_target_output_name}\", EntryPoint = \"ScapixInit\")]
-        static extern System.IntPtr ${import_target_output_name_camel}Init(Scapix.Link.API.CsApi funcTable);
+        static extern System.IntPtr ${import_target_output_name_camel}Init(Scapix.Bridge.API.CsApi funcTable);
 ")
 endforeach()
 
 file(APPEND "${generated_cs_cs}"
 "
-        static ScapixConfig() { Scapix.Link.API.Init(ScapixInit); ")
+        static ScapixConfig() { Scapix.Bridge.API.Init(ScapixInit); ")
 
 foreach(import_target ${SCAPIX_IMPORT_TARGETS})
     get_target_property(import_target_output_name ${import_target} OUTPUT_NAME)
@@ -369,7 +365,7 @@ foreach(import_target ${SCAPIX_IMPORT_TARGETS})
     endif()
     camel_case(${import_target_output_name} import_target_output_name_camel)
     file(APPEND "${generated_cs_cs}"
-"Scapix.Link.API.Init(${import_target_output_name_camel}Init); ")
+"Scapix.Bridge.API.Init(${import_target_output_name_camel}Init); ")
 endforeach()
 
 file(APPEND "${generated_cs_cs}"

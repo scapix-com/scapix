@@ -1,16 +1,16 @@
 /*
-	scapix/link/cs/type_traits.h
+	scapix/bridge/cs/type_traits.h
 
 	Copyright (c) 2019-2026 Boris Rasin (boris@scapix.com)
 */
 
-#ifndef SCAPIX_LINK_CS_TYPE_TRAITS_H
-#define SCAPIX_LINK_CS_TYPE_TRAITS_H
+#ifndef SCAPIX_BRIDGE_CS_TYPE_TRAITS_H
+#define SCAPIX_BRIDGE_CS_TYPE_TRAITS_H
 
 #include <cstdint>
 #include <type_traits>
 
-namespace scapix::link::cs {
+namespace scapix::bridge::cs {
 
 // is_simple
 
@@ -23,6 +23,6 @@ struct is_simple<T, std::enable_if_t<std::is_arithmetic_v<T> || std::is_enum_v<T
 template<typename T>
 constexpr bool is_simple_v = is_simple<T>::value;
 
-} // namespace scapix::link::cs
+} // namespace scapix::bridge::cs
 
-#endif // SCAPIX_LINK_CS_TYPE_TRAITS_H
+#endif // SCAPIX_BRIDGE_CS_TYPE_TRAITS_H

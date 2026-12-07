@@ -14,15 +14,10 @@
 #include <scapix/core/remove_function_qualifiers.h>
 #include <CoreFoundation/CFBase.h>
 
-namespace scapix {
-namespace link::objc {
+namespace scapix::bridge::objc {
 
 template <typename ObjC, typename Cpp, typename>
 struct convert_shared;
-
-} // namespace link::objc
-
-namespace bridge::objc {
 
 class object_base
 {
@@ -57,7 +52,7 @@ private:
 	void attach(CFTypeRef obj, std::shared_ptr<object_base> shared_this);
 
 	template <typename ObjC, typename Cpp, typename>
-	friend struct link::objc::convert_shared;
+	friend struct convert_shared;
 
 	template <typename Wrapper>
 	Wrapper get_wrapper(std::shared_ptr<object_base> shared_this);
@@ -82,16 +77,14 @@ protected:
 
 };
 
-} // namespace bridge::objc
-} // namespace scapix
+} // namespace scapix::bridge::objc
 
 #if defined(__OBJC__) && __has_feature(objc_arc)
 
-#include <scapix/link/objc/convert.h>
+#include <scapix/bridge/objc/convert.h>
 #import "BridgeObjectPrivate.h"
 
-namespace scapix {
-namespace bridge::objc {
+namespace scapix::bridge::objc {
 
 inline void object_base::attach(CFTypeRef obj, std::shared_ptr<object_base> shared_this)
 {
@@ -127,7 +120,7 @@ struct init_impl<void(Args...)>
 	template <typename T, typename Wrapper, typename ...ObjcArgs>
 	static void init(Wrapper* wrapper, ObjcArgs... args)
 	{
-		attach(std::make_shared<T>(link::objc::convert_cpp<Args>(std::forward<ObjcArgs>(args))...), CFBridgingRetain(wrapper));
+		attach(std::make_shared<T>(objc::convert_cpp<Args>(std::forward<ObjcArgs>(args))...), CFBridgingRetain(wrapper));
 	}
 };
 
@@ -150,15 +143,15 @@ struct call_impl
 		template <typename ObjcRet, typename Wrapper, typename ...ObjcArgs>
 		static ObjcRet call(Wrapper* wrapper, ObjcArgs... args)
 		{
-			decltype(auto) obj = link::objc::convert_cpp<Class>(wrapper);
+			decltype(auto) obj = objc::convert_cpp<Class>(wrapper);
 
 			if constexpr (std::is_void_v<R>)
 			{
-				return (obj.*Func)(link::objc::convert_cpp<Args>(std::forward<ObjcArgs>(args))...);
+				return (obj.*Func)(objc::convert_cpp<Args>(std::forward<ObjcArgs>(args))...);
 			}
 			else
 			{
-				return link::objc::convert_objc<ObjcRet>((obj.*Func)(link::objc::convert_cpp<Args>(std::forward<ObjcArgs>(args))...));
+				return objc::convert_objc<ObjcRet>((obj.*Func)(objc::convert_cpp<Args>(std::forward<ObjcArgs>(args))...));
 			}
 		}
 	};
@@ -171,11 +164,11 @@ struct call_impl
 		{
 			if constexpr (std::is_void_v<R>)
 			{
-				return (*Func)(link::objc::convert_cpp<Args>(std::forward<ObjcArgs>(args))...);
+				return (*Func)(objc::convert_cpp<Args>(std::forward<ObjcArgs>(args))...);
 			}
 			else
 			{
-				return link::objc::convert_objc<ObjcRet>((*Func)(link::objc::convert_cpp<Args>(std::forward<ObjcArgs>(args))...));
+				return objc::convert_objc<ObjcRet>((*Func)(objc::convert_cpp<Args>(std::forward<ObjcArgs>(args))...));
 			}
 		}
 	};
@@ -187,13 +180,9 @@ inline auto call(ObjcArgs... args)
 	return call_impl<Func>::template select<>::template call<ObjcRet>(std::forward<ObjcArgs>(args)...);
 }
 
-} // namespace bridge::objc
-
-namespace link::objc {
-
 // only used to convert 'this'
 
-template <std::convertible_to<BridgeObject*> Wrapper, std::derived_from<bridge::objc::object_base> Bridge>
+template <std::convertible_to<BridgeObject*> Wrapper, std::derived_from<object_base> Bridge>
 struct convert<Wrapper, Bridge>
 {
 	static Bridge& cpp(Wrapper value)
@@ -202,7 +191,7 @@ struct convert<Wrapper, Bridge>
 	}
 };
 
-template <std::convertible_to<BridgeObject*> Wrapper, std::derived_from<bridge::objc::object_base> Bridge>
+template <std::convertible_to<BridgeObject*> Wrapper, std::derived_from<object_base> Bridge>
 struct convert_shared<Wrapper, Bridge>
 {
 	static std::shared_ptr<Bridge> cpp(Wrapper value)
@@ -222,8 +211,7 @@ struct convert_shared<Wrapper, Bridge>
 	}
 };
 
-} // namespace link::objc
-} // namespace scapix
+} // namespace scapix::bridge::objc
 
 #endif // __OBJC__
 #endif // SCAPIX_BRIDGE_OBJC_OBJECT_H

@@ -1,11 +1,11 @@
 /*
-	scapix/link/objc/convert.h
+	scapix/bridge/objc/convert.h
 
 	Copyright (c) 2019-2026 Boris Rasin (boris@scapix.com)
 */
 
-#ifndef SCAPIX_LINK_OBJC_CONVERT_H
-#define SCAPIX_LINK_OBJC_CONVERT_H
+#ifndef SCAPIX_BRIDGE_OBJC_CONVERT_H
+#define SCAPIX_BRIDGE_OBJC_CONVERT_H
 
 #include <string>
 #include <vector>
@@ -17,11 +17,11 @@
 #include <scapix/core/type_traits.h>
 #include <scapix/core/meta/for_each.h>
 #include <scapix/core/meta/iota.h>
-#include <scapix/link/objc/struct.h>
+#include <scapix/bridge/objc/struct.h>
 
 #import <Foundation/Foundation.h>
 
-namespace scapix::link::objc {
+namespace scapix::bridge::objc {
 
 template <typename ObjC, typename Cpp, typename = void>
 struct convert;
@@ -527,6 +527,6 @@ struct convert<ObjcStruct, Struct, std::enable_if_t<is_struct_v<Struct>>>
 	}
 };
 
-} // namespace scapix::link::objc
+} // namespace scapix::bridge::objc
 
-#endif // SCAPIX_LINK_OBJC_CONVERT_H
+#endif // SCAPIX_BRIDGE_OBJC_CONVERT_H

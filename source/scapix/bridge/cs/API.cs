@@ -2,7 +2,7 @@ using System;
 using System.Runtime.InteropServices;
 using System.Reflection;
 
-namespace Scapix.Link
+namespace Scapix.Bridge
 {
     public class CppException : System.Exception, IDisposable
     {
@@ -71,7 +71,7 @@ namespace Scapix.Link
             }
         }
 
-        // duplicated in Bridge.Object
+        // duplicated in Object.cs
 
         protected static T ScapixCpp<T>(T v) where T : struct { return v; }
         protected static IntPtr ScapixCpp(object v) { return ToNative(v); }
@@ -88,13 +88,13 @@ namespace Scapix.Link
             {
                 return func();
             }
-            catch (Link.CppException e)
+            catch (CppException e)
             {
-                Link.API.CppSetException(e.Release(), true);
+                API.CppSetException(e.Release(), true);
             }
             catch (Exception e)
             {
-                Link.API.CppSetException(ScapixCpp(e), false);
+                API.CppSetException(ScapixCpp(e), false);
             }
 
             return default;
@@ -106,17 +106,17 @@ namespace Scapix.Link
             {
                 func();
             }
-            catch (Link.CppException e)
+            catch (CppException e)
             {
-                Link.API.CppSetException(e.Release(), true);
+                API.CppSetException(e.Release(), true);
             }
             catch (Exception e)
             {
-                Link.API.CppSetException(ScapixCpp(e), false);
+                API.CppSetException(ScapixCpp(e), false);
             }
         }
 
-        // logic duplicated in Bridge.Object
+        // logic duplicated in Object.cs
 
         public static To Convert<From, To>(From v)
         {
@@ -382,7 +382,7 @@ namespace Scapix.Link
 #endif
         static IntPtr GetCpp(IntPtr obj)
         {
-            return ((Bridge.Object)GCHandle.FromIntPtr(obj).Target).cpp;
+            return ((Object)GCHandle.FromIntPtr(obj).Target).cpp;
         }
 
 #if ENABLE_IL2CPP
@@ -589,7 +589,7 @@ namespace Scapix.Link
         static CppApi cppApi;
 
         static API() {}
-        public delegate System.IntPtr ScapixInitDelegate(Scapix.Link.API.CsApi funcTable);
+        public delegate System.IntPtr ScapixInitDelegate(CsApi funcTable);
         public static void Init(ScapixInitDelegate init) { cppApi = Marshal.PtrToStructure<CppApi>(init(csApi)); }
 
         public static void SetString(string str, IntPtr data) { cppApi.SetString(str, data); }

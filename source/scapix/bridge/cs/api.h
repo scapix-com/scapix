@@ -1,11 +1,11 @@
 /*
-	scapix/link/cs/api.h
+	scapix/bridge/cs/api.h
 
 	Copyright (c) 2019-2026 Boris Rasin (boris@scapix.com)
 */
 
-#ifndef SCAPIX_LINK_CS_API_H
-#define SCAPIX_LINK_CS_API_H
+#ifndef SCAPIX_BRIDGE_CS_API_H
+#define SCAPIX_BRIDGE_CS_API_H
 
 #include <cstring>
 #include <string>
@@ -14,10 +14,10 @@
 #include <scapix/core/meta/transform.h>
 #include <scapix/core/meta/iota.h>
 #include <scapix/core/type_traits.h>
-#include <scapix/link/cs/type_traits.h>
-#include <scapix/link/cs/api_base.h>
-#include <scapix/link/cs/ref.h>
-#include <scapix/link/cs/struct.h>
+#include <scapix/bridge/cs/type_traits.h>
+#include <scapix/bridge/cs/api_base.h>
+#include <scapix/bridge/cs/ref.h>
+#include <scapix/bridge/cs/struct.h>
 
 #if __has_include(<cxxabi.h>)
 #include <cxxabi.h>
@@ -33,7 +33,7 @@
 
 namespace scapix::bridge::cs { class object_base; }
 
-namespace scapix::link::cs::api {
+namespace scapix::bridge::cs::api {
 
 template <typename Cpp, typename = void>
 struct cs_type
@@ -155,9 +155,9 @@ struct param<T, std::enable_if_t<is_struct_v<T>>>
 	}
 };
 
-inline const bridge::cs::object_base* get_cpp(ref<> r)
+inline const object_base* get_cpp(ref<> r)
 {
-	return static_cast<const bridge::cs::object_base*>(funcs.get_cpp(r.get()));
+	return static_cast<const object_base*>(funcs.get_cpp(r.get()));
 }
 
 inline ref<> create_string(const char* data, size_type size)
@@ -173,7 +173,7 @@ inline void set_string(ref<> r, std::string* str)
 struct cpp_api
 {
 	void(SCAPIX_CALL* SetString)(const char* s, std::string* str) = set_string;
-	bool(SCAPIX_CALL* Finalize)(bridge::cs::object_base* obj) = finalize;
+	bool(SCAPIX_CALL* Finalize)(object_base* obj) = finalize;
 	handle_type(SCAPIX_CALL* GetExceptionMessage)(handle_type exception) = get_exception_message;
 	void(SCAPIX_CALL* DeleteException)(handle_type exception) = delete_exception;
 	void(SCAPIX_CALL* SetException)(handle_type exception, bool cpp) = set_exception;
@@ -183,7 +183,7 @@ struct cpp_api
 		*str = s;
 	}
 
-	static bool finalize(bridge::cs::object_base* obj);
+	static bool finalize(object_base* obj);
 
 	static handle_type get_exception_message(handle_type exception)
 	{
@@ -337,6 +337,6 @@ struct hash_set
 template <typename K>
 hash_set<K> hash_set<K>::global;
 
-} // namespace scapix::link::cs::api
+} // namespace scapix::bridge::cs::api
 
-#endif // SCAPIX_LINK_CS_API_H
+#endif // SCAPIX_BRIDGE_CS_API_H

@@ -1,20 +1,18 @@
 /*
-	scapix/link/cs/ref.h
+	scapix/bridge/cs/ref.h
 
 	Copyright (c) 2019-2026 Boris Rasin (boris@scapix.com)
 */
 
-#ifndef SCAPIX_LINK_CS_REF_H
-#define SCAPIX_LINK_CS_REF_H
+#ifndef SCAPIX_BRIDGE_CS_REF_H
+#define SCAPIX_BRIDGE_CS_REF_H
 
-#include <scapix/link/cs/ref_type.h>
-#include <scapix/link/cs/api_base.h>
+#include <scapix/bridge/cs/ref_type.h>
+#include <scapix/bridge/cs/api_base.h>
 
-namespace scapix::link::cs {
+namespace scapix::bridge::cs {
 
-class object;
-
-template <typename Class = object>
+template <typename Class = void>
 class ref
 {
 public:
@@ -50,6 +48,6 @@ private:
 
 };
 
-} // namespace scapix::link::cs
+} // namespace scapix::bridge::cs
 
-#endif // SCAPIX_LINK_CS_REF_H
+#endif // SCAPIX_BRIDGE_CS_REF_H

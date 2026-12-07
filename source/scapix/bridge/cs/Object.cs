@@ -20,14 +20,14 @@ namespace Scapix.Bridge
 #if SCAPIX_NO_RESURRECTION
         ~Object()
         {
-            Link.API.Finalize(cpp);
+            API.Finalize(cpp);
         }
 
         const GCHandleType weakType = GCHandleType.Weak;
 #else
         ~Object()
         {
-            if (!Link.API.Finalize(cpp))
+            if (!API.Finalize(cpp))
                 GC.ReRegisterForFinalize(this);
         }
 
@@ -38,19 +38,19 @@ namespace Scapix.Bridge
         protected static readonly Nop nop;
         protected Object(Nop nop) {}
 
-        protected IntPtr ScapixWeak() { return Link.API.ToNative(this, weakType); }
+        protected IntPtr ScapixWeak() { return API.ToNative(this, weakType); }
         protected void ScapixInit(IntPtr cpp) { this.cpp = cpp; }
-        protected void ScapixInitCheck(IntPtr cpp) { Link.API.CheckException(); this.cpp = cpp; }
+        protected void ScapixInitCheck(IntPtr cpp) { API.CheckException(); this.cpp = cpp; }
 
         // duplicated in API.cs
 
         protected static T ScapixCpp<T>(T v) where T : struct { return v; }
-        protected static IntPtr ScapixCpp(object v) { return Link.API.ToNative(v); }
-        protected static IntPtr ScapixCpp<T>(T[] v) where T : struct { return Link.API.ToNative(v, GCHandleType.Pinned); }
+        protected static IntPtr ScapixCpp(object v) { return API.ToNative(v); }
+        protected static IntPtr ScapixCpp<T>(T[] v) where T : struct { return API.ToNative(v, GCHandleType.Pinned); }
         protected static byte ScapixCpp(bool v) { return v ? (byte)1 : (byte)0; }
 
         protected static T ScapixCs<T>(T v) where T : struct { return v; }
-        protected static T ScapixCs<T>(IntPtr v) where T : class { return Link.API.FromNative<T>(v); }
+        protected static T ScapixCs<T>(IntPtr v) where T : class { return API.FromNative<T>(v); }
         protected static bool ScapixCs<T>(byte v) where T : IComparable<bool> { return v != 0; }
 
         protected static T ScapixCallback<T>(Func<T> func)
@@ -59,13 +59,13 @@ namespace Scapix.Bridge
             {
                 return func();
             }
-            catch (Link.CppException e)
+            catch (CppException e)
             {
-                Link.API.CppSetException(e.Release(), true);
+                API.CppSetException(e.Release(), true);
             }
             catch (Exception e)
             {
-                Link.API.CppSetException(ScapixCpp(e), false);
+                API.CppSetException(ScapixCpp(e), false);
             }
 
             return default;
@@ -77,13 +77,13 @@ namespace Scapix.Bridge
             {
                 func();
             }
-            catch (Link.CppException e)
+            catch (CppException e)
             {
-                Link.API.CppSetException(e.Release(), true);
+                API.CppSetException(e.Release(), true);
             }
             catch (Exception e)
             {
-                Link.API.CppSetException(ScapixCpp(e), false);
+                API.CppSetException(ScapixCpp(e), false);
             }
         }
     }
