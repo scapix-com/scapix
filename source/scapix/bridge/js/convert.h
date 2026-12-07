@@ -8,6 +8,7 @@
 #define SCAPIX_BRIDGE_JS_CONVERT_H
 
 #include <stdexcept>
+#include <type_traits>
 #include <memory>
 #include <string>
 #include <vector>
@@ -20,7 +21,6 @@
 #include <scapix/core/type_traits.h>
 #include <scapix/core/fixed_string.h>
 #include <scapix/core/meta/for_each.h>
-#include <scapix/bridge/js/type_traits.h>
 #include <scapix/bridge/js/struct.h>
 
 namespace scapix::bridge::js {
@@ -40,8 +40,23 @@ struct param<void>
 template <typename T>
 using param_t = typename param<T>::type;
 
+// Default: types emscripten::val converts itself (arithmetic, enums, std::string,
+// embind registered classes and smart pointers). Embind binds any type at compile time,
+// unregistered types fail at runtime.
+
 template <typename Js, typename Cpp, typename = void>
-struct convert;
+struct convert
+{
+	static Cpp cpp(const emscripten::val& val)
+	{
+		return val.as<Cpp>();
+	}
+
+	static emscripten::val js(const Cpp& value)
+	{
+		return emscripten::val(value);
+	}
+};
 
 template <typename Js, typename Cpp>
 decltype(auto) convert_js(Cpp&& cpp)
@@ -55,124 +70,65 @@ decltype(auto) convert_cpp(Js&& js)
 	return convert<std::remove_cvref_t<Js>, std::remove_cvref_t<Cpp>>::cpp(std::forward<Js>(js));
 }
 
-template <typename T>
-struct convert<emscripten::val, T, std::enable_if_t<is_native_v<T>>>
-{
-	static T cpp(const emscripten::val& val)
-	{
-		return val.as<T>();
-	}
-
-	static emscripten::val js(const T& n)
-	{
-		return emscripten::val(n);
-	}
-};
+// Numeric types copied through a JS typed array. Excludes bool (std::vector<bool> isn't contiguous)
+// and 64-bit integers (BigInt64Array.set() rejects plain numbers, element-wise conversion accepts them).
 
 template <typename T>
-struct convert<emscripten::val, T, std::enable_if_t<std::is_enum_v<T>>>
-{
-	static T cpp(const emscripten::val& val)
-	{
-		return val.as<T>();
-	}
-
-	static emscripten::val js(const T& n)
-	{
-		return emscripten::val(n);
-	}
-};
-
-template <typename T>
-struct convert<emscripten::val, std::shared_ptr<T>>
-{
-	static std::shared_ptr<T> cpp(const emscripten::val& val)
-	{
-		return val.as<std::shared_ptr<T>>();
-	}
-
-	static emscripten::val js(const std::shared_ptr<T>& p)
-	{
-		return emscripten::val(p);
-	}
-};
-
-template <>
-struct convert<emscripten::val, std::string>
-{
-	static std::string cpp(const emscripten::val& val)
-	{
-		return val.as<std::string>();
-	}
-
-	static emscripten::val js(const std::string& str)
-	{
-		return emscripten::val(str.c_str());
-	}
-};
-
-// to do: optimize with memcpy or equivalent
+constexpr bool is_typed_array_element_v =
+	(std::is_integral_v<T> && !std::is_same_v<T, bool> && sizeof(T) <= 4) ||
+	std::is_same_v<T, float> || std::is_same_v<T, double>;
 
 template <typename T, typename A>
-struct convert<emscripten::val, std::vector<T, A>, std::enable_if_t<is_native_v<T>>>
+struct convert<emscripten::val, std::vector<T, A>>
 {
 	static std::vector<T, A> cpp(const emscripten::val& val)
 	{
-		std::vector<T, A> v;
 		auto length = val["length"].as<unsigned>();
-		v.reserve(length);
 
-		for(unsigned i = 0; i < length; ++i)
+		if constexpr (is_typed_array_element_v<T>)
 		{
-			v.push_back(convert_cpp<T>(val[i]));
-		}
+			// single TypedArray.prototype.set() call, memcpy if val is a typed array of the same type
 
-		return v;
+			std::vector<T, A> v(length);
+			emscripten::val(emscripten::typed_memory_view(v.size(), v.data())).call<void>("set", val);
+			return v;
+		}
+		else
+		{
+			std::vector<T, A> v;
+			v.reserve(length);
+
+			for (unsigned i = 0; i < length; ++i)
+			{
+				v.push_back(convert_cpp<T>(val[i]));
+			}
+
+			return v;
+		}
 	}
 
 	static emscripten::val js(const std::vector<T, A>& v)
 	{
-		auto a = emscripten::val::array();
-
-		// explicit const T& for std::vector<bool>,
-		// alternatively could call convert_js<emscripten::val, const T&>()
-
-		for (const T& i : v)
+		if constexpr (is_typed_array_element_v<T>)
 		{
-			a.call<void>("push", convert_js<emscripten::val>(i));
+			// single copy on JS side from typed_memory_view
+
+			return emscripten::val::array(v.begin(), v.end());
 		}
-
-		return a;
-	}
-};
-
-template <typename T, typename A>
-struct convert<emscripten::val, std::vector<T, A>, std::enable_if_t<!is_native_v<T>>>
-{
-	static std::vector<T, A> cpp(const emscripten::val& val)
-	{
-		std::vector<T, A> v;
-		auto length = val["length"].as<unsigned>();
-		v.reserve(length);
-
-		for(unsigned i = 0; i < length; ++i)
+		else
 		{
-			v.push_back(convert_cpp<T>(val[i]));
+			auto a = emscripten::val::array();
+
+			// explicit const T& for std::vector<bool>,
+			// alternatively could call convert_js<emscripten::val, const T&>()
+
+			for (const T& i : v)
+			{
+				a.call<void>("push", convert_js<emscripten::val>(i));
+			}
+
+			return a;
 		}
-
-		return v;
-	}
-
-	static emscripten::val js(const std::vector<T, A>& v)
-	{
-		auto a = emscripten::val::array();
-
-		for (const auto& i : v)
-		{
-			a.call<void>("push", convert_js<emscripten::val>(i));
-		}
-
-		return a;
 	}
 };
 
