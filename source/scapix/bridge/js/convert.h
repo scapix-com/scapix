@@ -14,6 +14,7 @@
 #include <type_traits>
 #include <utility>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 #include <map>
@@ -24,6 +25,7 @@
 #include <emscripten/val.h>
 #include <emscripten/wire.h>
 #include <scapix/core/meta/for_each.h>
+#include <scapix/bridge/js/object.h>
 #include <scapix/bridge/js/struct.h>
 #include <scapix/bridge/js/error.h>
 #include <scapix/bridge/js/runtime.h>
@@ -91,12 +93,14 @@ T convert_cpp(const emscripten::val& value)
 		return value.template as<T>();
 }
 
-// Calls JavaScript function (method == nullptr) or method of target object.
+// Calls JavaScript function (method is undefined) or method of target object (method is JavaScript string).
 // Throws JavaScript exception as scapix::bridge::js::error.
 
 template <typename R, typename... Args>
-R call_js(const emscripten::val& target, const char* method, Args&&... args)
+R call_js(const emscripten::val& target, const emscripten::val& method, Args&&... args)
 {
+	static_assert(!std::is_reference_v<R>, "JavaScript result is converted to C++ value: store it to return by reference (reference_result)");
+
 	emscripten::val packed_args;
 
 	if constexpr (sizeof...(Args) == 0)
@@ -109,6 +113,109 @@ R call_js(const emscripten::val& target, const char* method, Args&&... args)
 	if constexpr (!std::is_void_v<R>)
 		return convert_cpp<std::remove_cvref_t<R>>(result);
 }
+
+// method == nullptr: calls JavaScript function.
+
+template <typename R, typename... Args>
+R call_js(const emscripten::val& target, const char* method, Args&&... args)
+{
+	return call_js<R>(target, method ? emscripten::val::u8string(method) : emscripten::val::undefined(), std::forward<Args>(args)...);
+}
+
+namespace detail {
+
+template <typename T>
+void object_base(const object<T>*);
+
+} // namespace detail
+
+// Class bridged to JavaScript (derived from scapix::bridge::object): embind class held by std::shared_ptr.
+//
+// When nonintrusive bridge removes scapix::bridge::object, classify by embind instead:
+// class not converted by Scapix, which embind passes as pointer to class_ instance (GenericBindingType).
+// Same result in every translation unit and module (embind finds class by TypeID at runtime):
+//
+//   template <typename T>
+//   concept bridged_object = std::is_class_v<T> && !converted<T> &&
+//       std::is_same_v<typename emscripten::internal::BindingType<T>::WireType, T*>;
+//
+// Requires every embind class to be registered with smart_ptr<std::shared_ptr<T>> (generated bindings are).
+//
+// Not a generated trait (like scapix::jni::cpp_class_traits<T>): reference_result<R> is also instantiated outside
+// generated code (convert<std::function>, other modules), where the specialization may not be visible:
+// different storage of the same reference_result<R> in different translation units (ODR violation).
+
+template <typename T>
+concept bridged_object = requires(T* p) { detail::object_base(p); };
+
+// JavaScript result returned to C++ by reference (virtual function implemented in JavaScript,
+// std::function from JavaScript function). Reference is valid until the next result is stored
+// (like reference to class member):
+//
+//   bridged object: shares ownership of C++ object (not copied: abstract class, class implemented in JavaScript)
+//   other types:    converted value, next value is assigned to the same object;
+//                   stored directly if default constructible and move assignable, otherwise in std::optional
+//
+// Copy is empty: each copy stores its own results.
+
+template <typename R>
+class reference_result
+{
+	static_assert(std::is_reference_v<R>);
+
+	using value_type = std::remove_cvref_t<R>;
+
+	static constexpr bool shared = bridged_object<value_type>;
+	static constexpr bool direct = !shared && std::is_default_constructible_v<value_type> && std::is_move_assignable_v<value_type>;
+
+	using storage_type =
+		std::conditional_t<shared, std::shared_ptr<value_type>,
+		std::conditional_t<direct, value_type,
+		std::optional<value_type>>>;
+
+public:
+
+	reference_result() = default;
+	reference_result(const reference_result&) noexcept(std::is_nothrow_default_constructible_v<storage_type>) {}
+	reference_result& operator=(const reference_result&) noexcept { return *this; }
+
+	R store(const emscripten::val& result)
+	{
+		if constexpr (shared)
+		{
+			stored = convert_cpp<std::shared_ptr<value_type>>(result);
+
+			if (!stored)
+				throw_type_error("null returned by reference");
+
+			return static_cast<R>(*stored);
+		}
+		else if constexpr (direct)
+		{
+			stored = convert_cpp<value_type>(result);
+			return static_cast<R>(stored);
+		}
+		else
+		{
+			auto value = convert_cpp<value_type>(result);
+
+			if constexpr (std::is_move_assignable_v<value_type>)
+			{
+				if (stored)
+				{
+					*stored = std::move(value);
+					return static_cast<R>(*stored);
+				}
+			}
+
+			return static_cast<R>(stored.emplace(std::move(value)));
+		}
+	}
+
+private:
+
+	storage_type stored{};
+};
 
 namespace detail {
 
@@ -408,10 +515,16 @@ struct js_function<R(Args...)>
 {
 	R operator()(Args... args) const
 	{
-		return call_js<R>(function, nullptr, std::forward<Args>(args)...);
+		if constexpr (std::is_reference_v<R>)
+			return result.store(call_js<emscripten::val>(function, emscripten::val::undefined(), std::forward<Args>(args)...));
+		else
+			return call_js<R>(function, emscripten::val::undefined(), std::forward<Args>(args)...);
 	}
 
+	struct no_result {};
+
 	emscripten::val function;
+	[[no_unique_address]] mutable std::conditional_t<std::is_reference_v<R>, reference_result<R>, no_result> result = {};
 };
 
 template <typename R, typename... Args>

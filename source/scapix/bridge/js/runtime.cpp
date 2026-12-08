@@ -16,7 +16,7 @@
 
 using emscripten::EM_VAL;
 
-EM_JS_DEPS(scapix_bridge_js, "$Emval,$whenDependentTypesAreResolved,$getWasmTableEntry,$UTF8ToString,$stringToNewUTF8,$stackSave,$stackRestore,_emval_decref");
+EM_JS_DEPS(scapix_bridge_js, "$Emval,$whenDependentTypesAreResolved,$registeredTypes,$getWasmTableEntry,$stringToNewUTF8,$stackSave,$stackRestore,_emval_decref");
 
 // Result returned from C++ to JavaScript (runtime.h): exception is thrown by JavaScript after Wasm returns.
 // Registered as wrapper of type converting the result (in TypeScript generation mode: as that type).
@@ -53,12 +53,13 @@ EM_JS(int, scapix_js_kind, (EM_VAL value), {
 	}
 });
 
-EM_JS(EM_VAL, scapix_js_call, (EM_VAL target, const char* method, EM_VAL args, bool* failed), {
+EM_JS(EM_VAL, scapix_js_call, (EM_VAL target, EM_VAL method, EM_VAL args, bool* failed), {
 	var sp = stackSave();
 	try {
 		var t = Emval.toValue(target);
+		var m = Emval.toValue(method);
 		var a = Emval.toValue(args);
-		return Emval.toHandle(method ? t[UTF8ToString(method)](...a) : t(...a));
+		return Emval.toHandle(m === undefined ? t(...a) : t[m](...a));
 	} catch (e) {
 		stackRestore(sp);
 		if (e instanceof WebAssembly.Exception) throw e;
@@ -80,6 +81,12 @@ EM_JS(EM_VAL, scapix_js_make_function, (void* invoke, void* destroy, void* data)
 	return Emval.toHandle(f);
 });
 
+EM_JS(bool, scapix_js_implemented, (EM_VAL object, EM_VAL method, const void* type), {
+	var m = Emval.toValue(method);
+	var f = Emval.toValue(object)[m];
+	return typeof f === "function" && f !== registeredTypes[type].registeredClass.instancePrototype[m];
+});
+
 EM_JS(char*, scapix_js_to_string, (EM_VAL value), {
 	var v = Emval.toValue(value);
 	var s;
@@ -97,10 +104,10 @@ kind kind_of(const emscripten::val& value)
 	return static_cast<kind>(scapix_js_kind(value.as_handle()));
 }
 
-emscripten::val call(const emscripten::val& target, const char* method, const emscripten::val& args)
+emscripten::val call(const emscripten::val& target, const emscripten::val& method, const emscripten::val& args)
 {
 	bool failed = false;
-	auto result = emscripten::val::take_ownership(scapix_js_call(target.as_handle(), method, args.as_handle(), &failed));
+	auto result = emscripten::val::take_ownership(scapix_js_call(target.as_handle(), method.as_handle(), args.as_handle(), &failed));
 
 	if (failed)
 		throw error(std::move(result));
@@ -111,6 +118,11 @@ emscripten::val call(const emscripten::val& target, const char* method, const em
 emscripten::val make_function(EM_VAL (*invoke)(void* data, EM_VAL args), void (*destroy)(void* data), void* data)
 {
 	return emscripten::val::take_ownership(scapix_js_make_function(reinterpret_cast<void*>(invoke), reinterpret_cast<void*>(destroy), data));
+}
+
+bool implemented(const emscripten::val& object, const emscripten::val& method, emscripten::internal::TYPEID type)
+{
+	return scapix_js_implemented(object.as_handle(), method.as_handle(), type);
 }
 
 std::string to_string(const emscripten::val& value)

@@ -11,6 +11,7 @@
 #include <limits>
 #include <map>
 #include <memory>
+#include <optional>
 #include <set>
 #include <stdexcept>
 #include <string>
@@ -499,4 +500,61 @@ TEST_CASE("std::function moved from rvalue, copied from lvalue", "[js][convert]"
 		CHECK(make()(val(6)).as<std::string>() == "6");
 		CHECK(copies == 0);
 	}
+}
+
+TEST_CASE("std::function returning reference from JavaScript function", "[js][convert]")
+{
+	// result is stored in std::function target: reference is valid until the function is called again
+
+	auto f = convert_cpp<std::function<const std::vector<int>&(int)>>(js("(n) => [n, n]"));
+
+	const auto& r1 = f(1);
+	CHECK(r1 == std::vector<int>{1, 1});
+
+	const auto& r2 = f(2);
+	CHECK(&r1 == &r2);
+	CHECK(r1 == std::vector<int>{2, 2});
+
+	// copy stores its own result
+
+	auto g = f;
+	const auto& r3 = g(3);
+	CHECK(&r3 != &r1);
+	CHECK(r3 == std::vector<int>{3, 3});
+	CHECK(r1 == std::vector<int>{2, 2});
+}
+
+// Converted type without default constructor: reference result is stored in std::optional.
+
+struct no_default
+{
+	explicit no_default(int v) : value(v) {}
+	int value;
+};
+
+template <>
+struct scapix::bridge::js::convert<no_default>
+{
+	static val js(const no_default& v) { return val(v.value); }
+	static no_default cpp(const val& v) { return no_default(v.as<int>()); }
+};
+
+TEST_CASE("reference result storage", "[js][convert]")
+{
+	using scapix::bridge::js::reference_result;
+
+	// default constructible: stored directly; no default constructor: std::optional; bridged object: std::shared_ptr
+
+	STATIC_CHECK(sizeof(reference_result<const std::string&>) == sizeof(std::string));
+	STATIC_CHECK(sizeof(reference_result<const std::vector<int>&>) == sizeof(std::vector<int>));
+	STATIC_CHECK(sizeof(reference_result<const no_default&>) == sizeof(std::optional<no_default>));
+
+	auto f = convert_cpp<std::function<const no_default&(int)>>(js("(n) => n * 2"));
+
+	const auto& r1 = f(1);
+	CHECK(r1.value == 2);
+
+	const auto& r2 = f(2);
+	CHECK(&r1 == &r2);
+	CHECK(r1.value == 4);
 }

@@ -29,16 +29,21 @@ enum class kind
 
 kind kind_of(const emscripten::val& value);
 
-// Calls target(...args) (method == nullptr) or target[method](...args).
+// Calls target(...args) (method is undefined) or target[method](...args).
 // Throws JavaScript exception as scapix::bridge::js::error.
 // C++ exception thrown through JavaScript keeps unwinding as C++ exception.
 
-emscripten::val call(const emscripten::val& target, const char* method, const emscripten::val& args);
+emscripten::val call(const emscripten::val& target, const emscripten::val& method, const emscripten::val& args);
 
 // Creates JavaScript function (...args) => invoke(data, args), invoke returns value_result handle.
 // Calls destroy(data) after the function is garbage collected.
 
 emscripten::val make_function(emscripten::EM_VAL (*invoke)(void* data, emscripten::EM_VAL args), void (*destroy)(void* data), void* data);
+
+// Object implements method in JavaScript: own function, not bound C++ function of class type
+// (inherited by JavaScript class extending C++ class).
+
+bool implemented(const emscripten::val& object, const emscripten::val& method, emscripten::internal::TYPEID type);
 
 // String(value), does not throw.
 

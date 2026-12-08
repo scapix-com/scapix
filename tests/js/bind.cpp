@@ -38,7 +38,7 @@ struct point
 	int y = 0;
 };
 
-class shape
+class shape : public scapix::bridge::js::object<shape>
 {
 public:
 
@@ -55,8 +55,8 @@ public:
 
 	using scapix::bridge::js::wrapper<shape>::wrapper;
 
-	std::string name() const override { return call<std::string>("name"); }
-	std::vector<int> scale(const std::vector<int>& p1, int p2) const override { return call<std::vector<int>>("scale", std::forward<const std::vector<int>&>(p1), std::forward<int>(p2)); }
+	std::string name() const override { return call<std::string, "name">(); }
+	std::vector<int> scale(const std::vector<int>& p1, int p2) const override { return call<std::vector<int>, "scale">(std::forward<const std::vector<int>&>(p1), std::forward<int>(p2)); }
 };
 
 class producer
@@ -80,7 +80,72 @@ public:
 
 	using scapix::bridge::js::wrapper<producer>::wrapper;
 
-	void produce(std::function<void(int)> p1) const override { return call<void>("produce", std::forward<std::function<void(int)>>(p1)); }
+	void produce(std::function<void(int)> p1) const override { return call<void, "produce">(std::forward<std::function<void(int)>>(p1)); }
+};
+
+// Non-pure virtual functions: JavaScript may implement them, otherwise C++ implementation is called.
+
+class widget : public scapix::bridge::js::object<widget>
+{
+public:
+
+	virtual ~widget() = default;
+	virtual std::string label() const { return "widget"; }
+	virtual int size(int scale) const { return 10 * scale; }
+	virtual const std::string& title() const { return title_; }
+
+	std::string render() const { return label() + ":" + std::to_string(size(2)); }
+
+private:
+
+	std::string title_ = "untitled";
+};
+
+class widget_scapix : public scapix::bridge::js::wrapper<widget>
+{
+public:
+
+	using scapix::bridge::js::wrapper<widget>::wrapper;
+
+	std::string label() const override { return implemented<"label">() ? call<std::string, "label">() : widget::label(); }
+	int size(int p1) const override { return implemented<"size">() ? call<int, "size">(std::forward<int>(p1)) : widget::size(std::forward<int>(p1)); }
+	const std::string & title() const override { return implemented<"title">() ? call<const std::string &, "title">(scapix_title_result) : widget::title(); }
+
+private:
+
+	mutable scapix::bridge::js::reference_result<const std::string &> scapix_title_result;
+};
+
+// Virtual functions returning bridged objects by reference: abstract class, class implemented in JavaScript.
+
+class frame : public scapix::bridge::js::object<frame>
+{
+public:
+
+	virtual ~frame() = default;
+	virtual const shape& outline() const = 0;
+	virtual widget& content() { return content_; }
+
+	std::string describe() { return outline().name() + "/" + content().label(); }
+
+private:
+
+	widget content_;
+};
+
+class frame_scapix : public scapix::bridge::js::wrapper<frame>
+{
+public:
+
+	using scapix::bridge::js::wrapper<frame>::wrapper;
+
+	const shape & outline() const override { return call<const shape &, "outline">(scapix_outline_result); }
+	widget & content() override { return implemented<"content">() ? call<widget &, "content">(scapix_content_result) : frame::content(); }
+
+private:
+
+	mutable scapix::bridge::js::reference_result<const shape &> scapix_outline_result;
+	mutable scapix::bridge::js::reference_result<widget &> scapix_content_result;
 };
 
 class registry
@@ -196,6 +261,21 @@ EMSCRIPTEN_BINDINGS(scapix_tests_bind)
 		.allow_subclass<producer_scapix, std::shared_ptr<producer_scapix>>("producer_scapix", "shared_ptr<producer_scapix>")
 		.function("produce", scapix::bridge::js::function<void (producer::*)(std::function<void(int)>) const, &producer::produce>, emscripten::pure_virtual())
 		.function("collect", scapix::bridge::js::function<std::vector<int> (producer::*)() const, &producer::collect>)
+	;
+
+	emscripten::class_<widget>("Widget")
+		.smart_ptr<std::shared_ptr<widget>>("shared_ptr<widget>")
+		.allow_subclass<widget_scapix, std::shared_ptr<widget_scapix>>("widget_scapix", "shared_ptr<widget_scapix>")
+		.function("label", scapix::bridge::js::function<std::string (widget::*)() const, &widget::label>)
+		.function("size", scapix::bridge::js::function<int (widget::*)(int) const, &widget::size>)
+		.function("title", scapix::bridge::js::function<const std::string & (widget::*)() const, &widget::title>)
+		.function("render", scapix::bridge::js::function<std::string (widget::*)() const, &widget::render>)
+	;
+
+	emscripten::class_<frame>("Frame")
+		.smart_ptr<std::shared_ptr<frame>>("shared_ptr<frame>")
+		.allow_subclass<frame_scapix, std::shared_ptr<frame_scapix>>("frame_scapix", "shared_ptr<frame_scapix>")
+		.function("describe", scapix::bridge::js::function<std::string (frame::*)(), &frame::describe>)
 	;
 
 	emscripten::enum_<state>("State")
@@ -439,4 +519,107 @@ TEST_CASE("C++ exception thrown through JavaScript keeps its C++ type", "[js][bi
 {
 	auto f = convert_cpp<std::function<void()>>(js("(f) => () => f()")(val::module_property("throwOutOfRange")));
 	CHECK_THROWS_AS(f(), std::out_of_range);
+}
+
+TEST_CASE("JavaScript implements C++ non-pure virtual functions", "[js][bind]")
+{
+	auto Widget = val::module_property("Widget");
+	auto render = [](val w) { return convert_cpp<std::shared_ptr<widget>>(w)->render(); };
+
+	SECTION("implement(): all, some or none")
+	{
+		auto all = Widget.call<val>("implement", js("({ label() { return 'js'; }, size(k) { return k; } })"));
+		CHECK(render(all) == "js:2");
+		CHECK(all.call<std::string>("render") == "js:2");
+		CHECK(all.call<std::string>("label") == "js");
+		all.call<void>("delete");
+
+		auto some = Widget.call<val>("implement", js("({ label() { return 'js'; } })"));
+		CHECK(render(some) == "js:20");
+		CHECK(some.call<int>("size", val(3)) == 30);
+		some.call<void>("delete");
+
+		auto none = Widget.call<val>("implement", js("({})"));
+		CHECK(render(none) == "widget:20");
+		CHECK(none.call<std::string>("label") == "widget");
+		none.call<void>("delete");
+	}
+
+	SECTION("extend(): inherited C++ function is not JavaScript implementation")
+	{
+		auto results = js(R"((Widget) => {
+			const Plain = Widget.extend("Plain", {});
+			const Labeled = Widget.extend("Labeled", { label() { return 'ext'; } });
+			const plain = new Plain();
+			const labeled = new Labeled();
+			const r = [plain.render(), plain.label(), plain.size(1), labeled.render(), labeled.label(), labeled.size(1)];
+			plain.delete();
+			labeled.delete();
+			return r.join(' ');
+		})")(Widget);
+
+		CHECK(results.as<std::string>() == "widget:20 widget 10 ext:20 ext 10");
+	}
+
+	SECTION("JavaScript exception")
+	{
+		auto thrown = js("new RangeError('no label')");
+		auto w = Widget.call<val>("implement", js("(e) => ({ label() { throw e; } })")(thrown));
+		CHECK(js_thrown(js("(w) => w.render()"), w).strictlyEquals(thrown));
+		w.call<void>("delete");
+	}
+}
+
+TEST_CASE("JavaScript implements C++ virtual function returning reference", "[js][bind]")
+{
+	auto Widget = val::module_property("Widget");
+
+	// result is stored in wrapper: reference is valid until the function is called again
+
+	auto w = Widget.call<val>("implement", js("({ n: 0, title() { return 'title ' + ++this.n; } })"));
+	auto cpp = convert_cpp<std::shared_ptr<widget>>(w);
+
+	const std::string& t1 = cpp->title();
+	CHECK(t1 == "title 1");
+
+	const std::string& t2 = cpp->title();
+	CHECK(&t1 == &t2);
+	CHECK(t1 == "title 2");
+
+	CHECK(w.call<std::string>("title") == "title 3");
+	w.call<void>("delete");
+
+	auto none = Widget.call<val>("implement", js("({})"));
+	CHECK(convert_cpp<std::shared_ptr<widget>>(none)->title() == "untitled");
+	none.call<void>("delete");
+}
+
+TEST_CASE("JavaScript implements C++ virtual function returning bridged object by reference", "[js][bind]")
+{
+	auto Frame = val::module_property("Frame");
+
+	// abstract class and class implemented in JavaScript: C++ object is shared, not copied (sliced)
+
+	auto s = val::module_property("Shape").call<val>("implement", js("({ name() { return 'js shape'; }, scale(v) { return v; } })"));
+	auto w = val::module_property("Widget").call<val>("implement", js("({ label() { return 'js widget'; } })"));
+	auto f = Frame.call<val>("implement", js("(s, w) => ({ outline() { return s; }, content() { return w; } })")(s, w));
+	auto cpp = convert_cpp<std::shared_ptr<frame>>(f);
+
+	CHECK(&cpp->outline() == convert_cpp<std::shared_ptr<shape>>(s).get());
+	CHECK(&cpp->content() == convert_cpp<std::shared_ptr<widget>>(w).get());
+	CHECK(cpp->describe() == "js shape/js widget");
+	CHECK(f.call<std::string>("describe") == "js shape/js widget");
+
+	// content() not implemented in JavaScript: C++ implementation
+
+	auto g = Frame.call<val>("implement", js("(s) => ({ outline() { return s; } })")(s));
+	CHECK(convert_cpp<std::shared_ptr<frame>>(g)->describe() == "js shape/widget");
+
+	// null: TypeError
+
+	auto n = Frame.call<val>("implement", js("({ outline() { return null; } })"));
+	CHECK(js_thrown(n["describe"].call<val>("bind", n))["name"].as<std::string>() == "TypeError");
+
+	for (auto& o : {s, w, f, g, n})
+		o.call<void>("delete");
 }
