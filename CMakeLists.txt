@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.28...4.5)
 
-project(scapix LANGUAGES CXX)
+project(scapix VERSION 2.8.0 LANGUAGES CXX)
 
 set(SCAPIX_BRIDGE "cpp" CACHE STRING "cpp, java, objc, python, js, cs")
 option(SCAPIX_BUILD_TESTS "Build tests of SCAPIX_BRIDGE (if any)" ${PROJECT_IS_TOP_LEVEL})
