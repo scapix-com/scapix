@@ -36,7 +36,6 @@ target_link_libraries(scapix ${scope} scapix::core)
 if(SCAPIX_BRIDGE STREQUAL "java")
     find_package(ScapixJNI REQUIRED)
     target_link_libraries(scapix ${scope} scapix::jni)
-    scapix_jni_source_group()
 elseif(SCAPIX_BRIDGE STREQUAL "objc")
     target_compile_options(scapix ${scope} "-fobjc-arc")
     set_source_files_properties(${CMAKE_CURRENT_SOURCE_DIR}/source/scapix/bridge/objc/BridgeObject.mm PROPERTIES COMPILE_OPTIONS "-fno-objc-arc")
@@ -169,10 +168,20 @@ set(startup_private)
 set(startup_interface)
 
 if(SCAPIX_BRIDGE STREQUAL "java")
-    get_target_property(scapix_jni_dir scapix::jni SOURCE_DIR)
-    file(COPY "${scapix_jni_dir}/source/com" DESTINATION "${gen}/java")
-    # This only works if target is defined in the same directory which calls scapix_bridge():
-    scapix_jni_source_group()
+    # Java sources of scapix-jni next to generated Java sources (Android: main.java.srcDirs += generated/bridge/java).
+    # Copied at configure time: Android Gradle compiles Java before it builds native code.
+    # CMAKE_CONFIGURE_DEPENDS: copied again when they change.
+
+    get_target_property(scapix_jni_java_sources scapix::jni SCAPIX_JNI_JAVA_SOURCES)
+    get_target_property(scapix_jni_java_source_dir scapix::jni SCAPIX_JNI_JAVA_SOURCE_DIR)
+
+    foreach(file IN LISTS scapix_jni_java_sources)
+        cmake_path(RELATIVE_PATH file BASE_DIRECTORY "${scapix_jni_java_source_dir}" OUTPUT_VARIABLE relative)
+        cmake_path(GET relative PARENT_PATH relative_dir)
+        file(COPY "${file}" DESTINATION "${gen}/java/${relative_dir}")
+    endforeach()
+
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${scapix_jni_java_sources})
 
     # JVM on macOS looks for native libs with .dylib extension
     if(APPLE)
