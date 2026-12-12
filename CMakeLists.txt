@@ -6,7 +6,9 @@ set(SCAPIX_BRIDGE "cpp" CACHE STRING "cpp, java, objc, python, js, cs")
 option(SCAPIX_BUILD_TESTS "Build tests of SCAPIX_BRIDGE (if any)" ${PROJECT_IS_TOP_LEVEL})
 message(STATUS "SCAPIX_BRIDGE: ${SCAPIX_BRIDGE}")
 
-find_package(ScapixBin REQUIRED)
+# Prebuilt scapix generator: released only when it changes, so it can be older than these sources.
+# Minimum version generating code these sources support: raise it when they need newer generated code.
+find_package(ScapixBin 2.8.0 REQUIRED)
 
 # Compile only sources of the active bridge, show other bridges as headers.
 
