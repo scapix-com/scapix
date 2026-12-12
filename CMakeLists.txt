@@ -46,9 +46,10 @@ elseif(SCAPIX_BRIDGE STREQUAL "js")
     target_compile_options(scapix ${scope} ${exceptions})
     target_link_options(scapix ${scope} ${exceptions} -lembind)
 elseif(SCAPIX_BRIDGE STREQUAL "cs")
+    # C# runtime: compiled by C# targets, see scapix_bridge_cs_sources().
     set(cs_sources ${sources})
     list(FILTER cs_sources INCLUDE REGEX "\\.cs$")
-    target_sources(scapix INTERFACE ${cs_sources})
+    set_target_properties(scapix PROPERTIES SCAPIX_BRIDGE_CS_SOURCES "${cs_sources}")
 endif()
 
 # Scapix parses with the standard from COMPILE_FEATURES, not CXX_STANDARD.
@@ -294,8 +295,13 @@ endif()
 
 target_link_libraries(${target} PUBLIC scapix)
 
-target_sources(${target} PRIVATE ${startup_private} INTERFACE ${startup_interface})
+target_sources(${target} PRIVATE ${startup_private})
 set(all_generated ${startup_private} ${startup_interface})
+
+# Generated Java or C# sources: target property SCAPIX_BRIDGE_JAVA_SOURCES or SCAPIX_BRIDGE_CS_SOURCES,
+# see scapix_bridge_java_sources() and scapix_bridge_cs_sources().
+
+set(interface_sources ${startup_interface})
 
 # Bridge headers are parsed with the same options generated code (which includes the same headers) is compiled with.
 
@@ -347,7 +353,8 @@ foreach(header IN LISTS bridge_headers)
         set_property(SOURCE ${private_objc} APPEND PROPERTY COMPILE_OPTIONS "-Wno-objc-designated-initializers")
     endif()
 
-    target_sources(${target} PRIVATE ${private_${SCAPIX_BRIDGE}} INTERFACE ${interface_${SCAPIX_BRIDGE}})
+    target_sources(${target} PRIVATE ${private_${SCAPIX_BRIDGE}})
+    list(APPEND interface_sources ${interface_${SCAPIX_BRIDGE}})
     list(APPEND all_outputs ${outputs})
 
     cmake_path(RELATIVE_PATH header BASE_DIRECTORY "${CMAKE_SOURCE_DIR}" OUTPUT_VARIABLE header_relative)
@@ -365,13 +372,13 @@ foreach(header IN LISTS bridge_headers)
     )
 endforeach()
 
+if(SCAPIX_BRIDGE MATCHES "^(java|cs)$")
+    string(TOUPPER ${SCAPIX_BRIDGE} bridge)
+    set_target_properties(${target} PROPERTIES SCAPIX_BRIDGE_${bridge}_SOURCES "${interface_sources}")
+endif()
+
 list(APPEND all_generated ${all_outputs})
 source_group(TREE ${CMAKE_SOURCE_DIR}/generated PREFIX "generated" FILES ${all_generated})
-
-get_target_property(sources scapix INTERFACE_SOURCES)
-if(sources)
-    source_group(TREE ${CMAKE_CURRENT_FUNCTION_LIST_DIR}/source/scapix PREFIX "scapix" FILES ${sources})
-endif()
 
 # When add_library() and scapix_bridge() are in different directories:
 # add_custom_command: A target created in the same directory (CMakeLists.txt file) that specifies any output of the custom command as a source file is given a rule to generate the file using the command at build time.
@@ -392,16 +399,54 @@ function(scapix_add_target target domain)
     scapix_bridge_headers(${target} ${domain} ${ARGN})
 endfunction(scapix_add_target)
 
-# workaround for CMake's 'Source file properties are visible only to targets added in the same directory'
-
-function(scapix_fix_sources target)
-    get_target_property(sources ${target} INTERFACE_SOURCES)
-    if(sources)
-        source_group(TREE ${CMAKE_SOURCE_DIR}/generated PREFIX "generated" FILES ${sources})
+function(_scapix_bridge_sources target bridge out)
+    if(NOT SCAPIX_BRIDGE STREQUAL bridge)
+        message(FATAL_ERROR "scapix_bridge_${bridge}_sources(${target}): requires SCAPIX_BRIDGE=${bridge}, not ${SCAPIX_BRIDGE}")
     endif()
-
-    get_target_property(sources scapix INTERFACE_SOURCES)
-    if(sources)
-        source_group(TREE ${CMAKE_CURRENT_FUNCTION_LIST_DIR}/source/scapix PREFIX "scapix" FILES ${sources})
+    string(TOUPPER ${bridge} bridge)
+    get_property(sources_set TARGET ${target} PROPERTY SCAPIX_BRIDGE_${bridge}_SOURCES SET)
+    if(NOT sources_set)
+        message(FATAL_ERROR "scapix_bridge_${SCAPIX_BRIDGE}_sources(${target}): ${target} is not bridged, see scapix_bridge()")
     endif()
+    get_target_property(sources ${target} SCAPIX_BRIDGE_${bridge}_SOURCES)
+    set(${out} ${sources} PARENT_SCOPE)
+endfunction()
+
+# Java sources of bridged <target>, to compile with add_jar(): generated Java sources and Java sources of scapix-jni.
+#
+# scapix_bridge_java_sources(<target> <sources_var> [PROGUARD_RULES <rules_var>])
+#
+# <rules_var>  R8 / ProGuard keep rules for these sources, to embed in the jar:
+#
+#     scapix_bridge_java_sources(lib lib_java_sources PROGUARD_RULES lib_proguard_rules)
+#     add_jar(app
+#         SOURCES ${sources} ${lib_java_sources}
+#         RESOURCES NAMESPACE "META-INF/proguard" ${lib_proguard_rules}
+#     )
+#     add_dependencies(app lib)
+
+function(scapix_bridge_java_sources target out)
+    cmake_parse_arguments(PARSE_ARGV 2 arg "" "PROGUARD_RULES" "")
+    _scapix_bridge_sources(${target} java sources)
+    get_target_property(scapix_jni_java_sources scapix::jni SCAPIX_JNI_JAVA_SOURCES)
+    set(${out} ${sources} ${scapix_jni_java_sources} PARENT_SCOPE)
+
+    if(arg_PROGUARD_RULES)
+        get_target_property(proguard_rules scapix::jni SCAPIX_JNI_PROGUARD_RULES)
+        set(${arg_PROGUARD_RULES} ${proguard_rules} PARENT_SCOPE)
+    endif()
+endfunction()
+
+# Adds C# sources of bridged <target> to C# <cs_target>: generated C# sources and C# runtime of Scapix.
+#
+# scapix_bridge_cs_sources(<cs_target> <target>)
+
+function(scapix_bridge_cs_sources cs_target target)
+    _scapix_bridge_sources(${target} cs sources)
+    get_target_property(runtime_sources scapix SCAPIX_BRIDGE_CS_SOURCES)
+    target_sources(${cs_target} PRIVATE ${sources} ${runtime_sources})
+
+    # source_group() applies to targets in the calling directory.
+    source_group(TREE "${CMAKE_SOURCE_DIR}/generated" PREFIX "generated" FILES ${sources})
+    source_group(TREE "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/source/scapix" PREFIX "scapix" FILES ${runtime_sources})
 endfunction()
