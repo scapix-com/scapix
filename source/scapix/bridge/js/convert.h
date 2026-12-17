@@ -601,7 +601,7 @@ struct convert<Struct>
 
 		meta::for_each<fields>([&]<typename Field>()
 		{
-			obj.set((const char*)Field::name, convert_js(detail::forward_like<S>(value.*Field::ptr)));
+			obj.set(Field::name.data(), convert_js(detail::forward_like<S>(value.*Field::ptr)));
 		});
 
 		return obj;
@@ -616,7 +616,7 @@ struct convert<Struct>
 
 		meta::for_each<fields>([&]<typename Field>()
 		{
-			obj.*Field::ptr = convert_cpp<std::remove_cvref_t<decltype(obj.*Field::ptr)>>(value[(const char*)Field::name]);
+			obj.*Field::ptr = convert_cpp<std::remove_cvref_t<decltype(obj.*Field::ptr)>>(value[Field::name.data()]);
 		});
 
 		return obj;
