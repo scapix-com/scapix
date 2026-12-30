@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.28...4.5)
 
-project(scapix VERSION 2.8.1 LANGUAGES CXX)
+project(scapix VERSION 2.9.0 LANGUAGES CXX)
 
 set(SCAPIX_BRIDGE "cpp" CACHE STRING "cpp, java, objc, python, js, cs")
 option(SCAPIX_BUILD_TESTS "Build tests of SCAPIX_BRIDGE (if any)" ${PROJECT_IS_TOP_LEVEL})
@@ -8,7 +8,7 @@ message(STATUS "SCAPIX_BRIDGE: ${SCAPIX_BRIDGE}")
 
 # Prebuilt scapix generator: released only when it changes, so it can be older than these sources.
 # Minimum version generating code these sources support: raise it when they need newer generated code.
-find_package(ScapixBin 2.8.0 REQUIRED)
+find_package(ScapixBin 2.9.0 REQUIRED)
 
 # Compile only sources of the active bridge, show other bridges as headers.
 
@@ -36,7 +36,7 @@ find_package(ScapixCore REQUIRED)
 target_link_libraries(scapix ${scope} scapix::core)
 
 if(SCAPIX_BRIDGE STREQUAL "java")
-    find_package(ScapixJNI 2.8.7 REQUIRED)
+    find_package(ScapixJNI 2.9.0 REQUIRED)
     target_link_libraries(scapix ${scope} scapix::jni)
 elseif(SCAPIX_BRIDGE STREQUAL "objc")
     target_compile_options(scapix ${scope} "-fobjc-arc")
