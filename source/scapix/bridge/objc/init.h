@@ -8,5 +8,6 @@
 #define SCAPIX_BRIDGE_OBJC_INIT_H
 
 #include <scapix/core/value_list.h>
+#include <scapix/bridge/objc/struct.h>
 
 #endif // SCAPIX_BRIDGE_OBJC_INIT_H
