@@ -1,4 +1,4 @@
-# cmodule 3.0.9: builds dependencies from source as part of the build.
+# cmodule 3.1.0: builds dependencies from source as part of the build.
 # https://www.scapix.com/cmodule
 #
 # Load via CMAKE_PROJECT_TOP_LEVEL_INCLUDES (e.g. in CMakePresets.json), or:
@@ -10,7 +10,7 @@
 include(FetchContent)
 FetchContent_Declare(
   cmodule
-  URL https://github.com/scapix-com/cmodule/releases/download/v3.0.9/cmodule-3.0.9.tar.gz
-  URL_HASH SHA256=f15093a9cce19732a560ebfd95cd5fdb826cc3467baefcf493d9062b676a0339
+  URL https://github.com/scapix-com/cmodule/releases/download/v3.1.0/cmodule-3.1.0.tar.gz
+  URL_HASH SHA256=bec93961bf8f19ce1c0c50e8b53eaf0c1c23cdf55c9bfa697c45c98fe3fc9f0b
 )
 FetchContent_MakeAvailable(cmodule)
